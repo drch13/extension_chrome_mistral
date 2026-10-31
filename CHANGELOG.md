@@ -42,6 +42,15 @@ git et le bump de `manifest.json`.)*
   (français, anglais, espagnol, italien, portugais, allemand ; recensement
   des chaînes concernées, comparaison `chrome.i18n` vs dictionnaire JS,
   décision à prendre sur la langue du prompt système).
+- `HANDOVER.md` : quatre nouvelles pistes de développement — diagramme
+  Mermaid du flux de données (flowchart des composants et diagramme de
+  séquence d'un tour de chat, rendu natif GitHub) ; panneau
+  « Fact Checking » en temps réel (transcription au fil de l'eau, détection
+  d'assertions vérifiables par un second LLM, confrontation à des corpus
+  via appels API ou connecteurs MCP) ; envoi du transcript à un agent
+  Mistral configuré dans le compte utilisateur (résumé, extraction
+  d'actions) ; renommage des locuteurs d'une transcription diarisée,
+  répercuté à l'affichage et à l'export Markdown.
 
 ### Changed
 
