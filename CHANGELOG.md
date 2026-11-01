@@ -65,6 +65,9 @@ git et le bump de `manifest.json`.)*
   publication d'une version se fait par un commit de release
   `chore(release): vX.Y.Z` (renommage de la section, bump de
   `manifest.json`, tag posé sur ce dernier commit).
+- Icônes de l'extension (`icons/icon16.png`, `icons/icon32.png`,
+  `icons/icon48.png`, `icons/icon128.png`) : changement de design, les
+  couleurs deviennent noir et orange.
 
 ---
 
