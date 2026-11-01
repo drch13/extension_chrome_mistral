@@ -246,6 +246,90 @@ Pistes d'implémentation :
   renommés sans exception — c'est le critère d'acceptation de la
   fonctionnalité.
 
+## 7. Saisie vocale de la question en mode Chat
+
+Objectif : dans le mode Chat, ajouter une icône micro à côté de la fenêtre
+de saisie (`.composer-row`, le `textarea#promptInput` au placeholder
+« Posez une question sur cette page… ») ; d'un clic, l'utilisateur parle
+sa question, un modèle speech-to-text de Mistral (Voxtral, déjà utilisé en
+mode Transcription) la transforme en texte qui s'insère dans la fenêtre
+de saisie.
+
+Interface au clic sur l'icône micro (deux ajouts dans le composer) :
+
+- un toggle « Envoi auto » (On/Off) : On = l'envoi lance les deux étapes
+  d'un coup (speech-to-text puis envoi de la question) ; Off = seule
+  l'étape de transcription est lancée, l'utilisateur relit le texte avant
+  de l'envoyer ;
+- un second bouton dont l'aspect et le comportement suivent le toggle :
+  flèche vers le haut quand « Envoi auto » est On (les deux étapes),
+  signe validé quand il est Off (transcription seule, le texte atterrit
+  dans `#promptInput` et l'utilisateur presse Envoyer lui-même).
+
+Pistes d'implémentation :
+
+- Capture : réutiliser `getUserMedia()` (micro du panneau latéral —
+  différent du `getDisplayMedia()` du mode Transcription, qui capture
+  l'audio d'un onglet) ; `MediaRecorder` en `audio/webm;codecs=opus`,
+  déjà le format accepté par `STT_API_URL` (`/v1/audio/transcriptions`).
+- Transcription : refactoriser l'appel existant du mode Transcription en
+  une fonction réutilisable (sans diarisation ni granularité
+  d'horodatage pour la question vocale), même clé `mistralApiKey`.
+- Persistance : mémoriser le toggle « Envoi auto » dans
+  `chrome.storage.local` (ex. `mistralVoiceAutoSend`), le restaurer dans
+  `loadSettings()`.
+- Points d'attention : micro du panneau latéral vs audio d'onglet
+  (permissions et retour audio possibles — couper la piste dès l'envoi) ;
+  limiter la durée d'enregistrement (question courte) ; ne pas écraser le
+  texte déjà saisi dans `#promptInput` (insertion à la position du
+  curseur, ou remplacement seulement si le champ est vide) ; indisposer le
+  bouton pendant le traitement et annuler proprement si l'utilisateur
+  change de mode ; le flux ne doit pas contourner le rattachement de la
+  sélection de texte à chaque question (cf. 1.7.0).
+
+## 8. Lecture audio des réponses (text-to-speech)
+
+Objectif : en mode Chat, une icône (triangle « Play » ou haut-parleur) en
+bas à droite de chaque paragraphe des réponses du modèle ; au clic, appel
+API vers un modèle text-to-speech en envoyant le texte du paragraphe, et
+lecture audio du résultat.
+
+État actuel du code (points d'ancrage) :
+
+- les bulles de réponse sont construites par `addAssistantBubble()`,
+  qui remplit `answerEl` (`.answer-content`) via `renderMarkdown()` ; le
+  contenu Markdown y est rendu en éléments `p`, listes, etc. — le bouton
+  se rattache à chaque paragraphe du bloc, indépendamment du modèle
+  sélectionné (`mistral-small-latest`, `mistral-medium-latest`,
+  `mistral-large-4-0`, `zai-glm-5-3`…) ;
+- les bulles sont re-rendues depuis l'historique (`conversations`), donc
+  les boutons doivent être recréés à chaque affichage, pas seulement au
+  streaming.
+
+Pistes d'implémentation :
+
+- Vérifier d'abord l'offre TTS de Mistral : à ce jour l'API publique
+  expose le speech-to-text (Voxtral) mais pas de modèle text-to-speech —
+  si aucun endpoint n'est disponible, deux voies : attendre/suivre la
+  sortie d'un modèle TTS Mistral, ou passer par une alternative
+  (repli local `speechSynthesis` de Web Speech API : gratuit, hors
+  réseau, mais voix selon le système ; ou API tiers — contredit la
+  promesse « appels réseau vers l'API Mistral uniquement » du README, à
+  arbitrer explicitement).
+- Si endpoint Mistral TTS : `fetch` du texte du paragraphe → blob audio
+  (`audio/mpeg` ou similaire) → `URL.createObjectURL` + `new Audio()`,
+  lecture sans dépendance ; couper la lecture au clic suivant (toggle
+  lecture/arrêt) ; mettre en évidence le paragraphe en cours de lecture.
+- Interface : bouton discret en fin de paragraphe au survol, style
+  cohérent avec les icônes SVG existantes (`currentColor`, cf. la
+  section 1) ; penser à l'accessibilité (`aria-label`, focus clavier).
+- Points d'attention : coût API (chaque paragraphe lu = un appel ;
+  proposer plutôt la lecture bulle entière si le coût devient sensible) ;
+  texte Markdown vs texte brut — retirer la syntaxe (astérisques, liens,
+  tables) avant l'envoi au TTS, en gardant le texte des liens ; ne pas
+  empiler deux lectures simultanées (une seule à la fois) ; nettoyer les
+  `ObjectURL` après usage.
+
 ## Divers — candidats vus dans le CHANGELOG
 
 Sans urgence, listés comme pistes futures si le besoin apparaît :

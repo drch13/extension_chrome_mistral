@@ -51,6 +51,12 @@ git et le bump de `manifest.json`.)*
   Mistral configuré dans le compte utilisateur (résumé, extraction
   d'actions) ; renommage des locuteurs d'une transcription diarisée,
   répercuté à l'affichage et à l'export Markdown.
+- `HANDOVER.md` : deux nouvelles pistes pour le mode Chat — saisie vocale
+  de la question (icône micro dans la zone de saisie, toggle « Envoi auto »
+  et second bouton à double aspect pilotés par le toggle, transcription via
+  Voxtral déjà branché en mode Transcription) et lecture audio des
+  réponses (icône par paragraphe des bulles, appel text-to-speech — à ce
+  jour sans endpoint TTS public chez Mistral, voies de repli documentées).
 
 ### Changed
 
