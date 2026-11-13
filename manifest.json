@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Web AI Assistant",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Posez vos questions sur la page web que vous consultez, ou transcrivez l'audio d'une vidéo de l'onglet actif (avec diarisation), via les modèles hébergés par Mistral.",
   "icons": {
     "16": "icons/icon16.png",
