@@ -29,18 +29,12 @@
     "sidePanel",
     "storage",
     "activeTab",
-    "scripting",
-    "tabs",
-    "tabCapture"
+    "scripting"
   ],
   "host_permissions": [
-    "https://api.mistral.ai/*",
-    "<all_urls>"
+    "https://api.mistral.ai/*"
   ],
-  "web_accessible_resources": [
-    {
-      "resources": ["vendor/pdf.min.js", "vendor/pdf.worker.min.js"],
-      "matches": ["<all_urls>"]
-    }
+  "optional_host_permissions": [
+    "<all_urls>"
   ]
 }

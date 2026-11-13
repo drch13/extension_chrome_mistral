@@ -1355,13 +1355,31 @@ async function fetchPdfTextViaTab(tab) {
 // Fallback: fetch the PDF bytes from the extension's side-panel context. This
 // works for plain (unprotected) PDF URLs, but bot-protected CDNs will return an
 // HTML challenge page here (see fetchPdfTextViaTab for why). credentials:
-// "include" sends the browser's cookies for the host; allowed because
-// host_permissions includes <all_urls>. We use GET (not HEAD) because many PDF
+// "include" sends the browser's cookies for the host; the reading is only
+// allowed once the user has granted the optional host permission for that
+// specific origin (optional_host_permissions + chrome.permissions.request),
+// asked for on demand here. We use GET (not HEAD) because many PDF
 // URLs are AWS S3 signed URLs whose SigV4 signature is bound to the HTTP method.
 //
 // Returns the extracted text if the URL serves a PDF, or `null` if it's not a
-// PDF. Throws on network/parse failure.
+// PDF or the user declined the optional permission. Throws on network/parse
+// failure.
 async function fetchPdfTextViaExtension(url) {
+  let origin;
+  try {
+    origin = new URL(url).origin;
+  } catch (_) {
+    return null; // URL non analysable (ex: about:blank) : pas de repli possible.
+  }
+  if (!origin.startsWith("http")) {
+    return null; // file://, data:…hors périmètre des host permissions.
+  }
+  const originPattern = origin + "/*";
+  const granted = await chrome.permissions.request({ origins: [originPattern] });
+  if (!granted) {
+    console.log("[PDF via ext] permission refusée pour", originPattern);
+    return null;
+  }
   const res = await fetch(url, { redirect: "follow", credentials: "include" });
   if (!res.ok) throw new Error(`fetch ${res.status}`);
   const ct = (res.headers.get("content-type") || "").toLowerCase();

@@ -69,6 +69,54 @@ git et le bump de `manifest.json`.)*
   `icons/icon48.png`, `icons/icon128.png`) : changement de design, les
   couleurs deviennent noir et orange.
 
+### Contexte et objectif
+
+Audit de sécurité : le manifeste déclarait une extension « lit tout, partout,
+tout le temps » (`<all_urls>` en `host_permissions`, permissions `tabs` et
+`tabCapture`, `vendor/pdf*.js` en `web_accessible_resources`), alors que le
+code n'agit que sur l'onglet actif (`activeTab` + `scripting`) et n'appelle
+que `api.mistral.ai` — à l'exception du repli PDF, qui fetch une URL
+quelconque avec `credentials: "include"`, donc avec les cookies de
+l'utilisateur pour ce site. Application du moindre privilège pour ramener
+le rayon d'action à l'onglet sur lequel l'utilisateur a explicitement ouvert
+le panneau.
+
+### Security
+
+- `host_permissions` : `<all_urls>` remplacé par `https://api.mistral.ai/*`
+  seul. La lecture cross-origin du repli PDF passe désormais par
+  `optional_host_permissions` (`<all_urls>`), demandée à l'exécution via
+  `chrome.permissions.request` et limitée à l'origine du document en cours
+  (`fetchPdfTextViaExtension`, en contexte de geste utilisateur depuis
+  `send()`) ; en cas de refus, le repli est simplement ignoré et le chemin
+  DOM poursuit sans interrompre l'envoi.
+- Suppression de la permission `tabCapture` : jamais utilisée, l'audio de
+  l'onglet passe par `navigator.mediaDevices.getDisplayMedia()` (aucune
+  permission de manifeste requise).
+- Suppression de la permission `tabs` : seul `chrome.tabs.query` sur l'onglet
+  actif est utilisé, couvert par `activeTab` pour l'URL et le titre.
+- Suppression du bloc `web_accessible_resources` (`vendor/pdf.min.js`,
+  `vendor/pdf.worker.min.js`) : ces fichiers ne sont chargés que par le
+  panneau lui-même (`sidepanel.html`, `chrome.runtime.getURL`) ; leur
+  exposition permettait à n'importe quelle page web de détecter l'extension
+  en sondant `chrome-extension://<id>/vendor/pdf.min.js`.
+
+### Fichiers modifiés
+
+- `manifest.json` (permissions, `host_permissions`,
+  `optional_host_permissions`, suppression `web_accessible_resources`).
+- `sidepanel.js` (garde de permission dans `fetchPdfTextViaExtension`).
+
+### Limites connues
+
+- L'injection (extraction du contenu, sélection, repli PDF « via l'onglet »)
+  repose désormais sur la permission `activeTab` de l'onglet actif au moment
+  du clic sur l'icône : si le panneau est ouvert sans ce clic (menu latéral de
+  Chrome) ou après navigation depuis ce clic, l'extraction peut échouer
+  silencieusement et le modèle répond sans contexte de page.
+- Le repli PDF extension ne fonctionne plus pour les schémas non HTTP
+  (`file://` notamment), hors périmètre des host permissions.
+
 ---
 
 ## [1.7.0] - 2026-10-31 — Sélection de texte rattachée à chaque question du Chat
