@@ -57,7 +57,8 @@ structurées au modèle.
   de la première ligne de la cellule et sa taille ; un compteur « N/M
   envoyées » et des boutons « Tout cocher » / « Tout décocher » complètent la
   liste, défilable sur jusqu'à 38 % de la hauteur du panneau (240px max) avec
-  une scrollbar visible et des lignes plus aérées.
+  une scrollbar visible et des lignes de 36px de haut (line-height 20px +
+  padding 8px) pour bien lire les pastilles `py`/`md`.
 - Prompt système dédié en mode Notebook : réponses en français, blocs de code
   prêts à copier dans une cellule, explication des erreurs de sortie.
 - Le contexte envoyé au modèle est formaté cellule par cellule
