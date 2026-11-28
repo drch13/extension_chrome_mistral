@@ -103,12 +103,14 @@ structurées au modèle.
   l'éditeur Kaggle (`kernel-cell`, `kernel-cell-output`) et un repli
   générique fondé sur les éditeurs CodeMirror (`.cm-content` / `.CodeMirror`)
   qui remonte au conteneur de cellule le plus proche.
-- Mode Notebook : sur-comptage des cellules sur Kaggle (sous-éléments
-  `kernel-cell-header`/`-toolbar`/… comptés comme des cellules). La détection
-  compte désormais un éditeur CodeMirror par cellule (code et markdown en
-  ont chacun un, même masqué en aperçu) et remonte à son conteneur ; les
-  sélecteurs de conteneurs explicites ne servent plus que de repli quand
-  aucun éditeur n'est présent (visionneuse en lecture seule).
+- Mode Notebook : détection des cellules rendue exhaustive et ordonnée.
+  Conteneurs explicites d'abord (`data-testid="kernel-cell"`, `[data-cell-id]`,
+  `.jp-Cell`, `.cell`, `.code_cell`/`.markdown_cell`, puis `data-testid` large
+  en excluant les sous-parties input/output/header/toolbar/action), complétés
+  par un conteneur par éditeur CodeMirror non déjà couvert (cellules dont le
+  wrapper n'a ni classe ni testid reconnaissable), le tout trié dans l'ordre
+  du document. Ainsi les cellules markdown affichées en aperçu, qui n'ont pas
+  d'éditeur actif dans le DOM, ne sont pas manquées.
 
 ---
 

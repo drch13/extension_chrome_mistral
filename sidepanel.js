@@ -1594,7 +1594,7 @@ function extractNotebook() {
   const cellAncestor = (el) =>
     el && el.closest(
       '[data-testid*="cell" i]:not([data-testid*="input" i]):not([data-testid*="output" i]):not([data-testid*="header" i]):not([data-testid*="toolbar" i]), ' +
-      '[data-cell-id], .jp-Cell, .cell, .code_cell, .markdown_cell, [class*="cell" i]'
+      '[data-cell-id], .jp-Cell, .cell, .code_cell, .markdown_cell'
     );
 
   const activeEl = cellAncestor(document.activeElement);
@@ -1623,35 +1623,39 @@ function extractNotebook() {
     el.querySelector(".jp-OutputArea") ||
     el.querySelector(".output");
 
-  // 1) One CodeMirror editor per cell is the most reliable cell count (code
-  //    AND markdown cells each host an editor, even when hidden in preview).
-  //    Walk up from each editor to its cell container, dedup by container.
-  const editors = Array.from(document.querySelectorAll(".cm-content, .CodeMirror"));
-  const seen = new Set();
+  // 1) Explicit cell containers, most specific first; the first selector
+  //    yielding cells wins. Nested matches are dropped (dedup).
+  const cellSelectors = [
+    '[data-testid="kernel-cell"]', // Kaggle editor cell wrapper
+    "[data-cell-id]",
+    ".jp-Cell", // JupyterLab
+    ".cell", // Colab, Jupyter classic, older Kaggle
+    ".code_cell, .markdown_cell", // very old Jupyter
+    // Last resort: any kernel-cell testid that is not a sub-part of a cell.
+    '[data-testid*="kernel-cell" i]:not([data-testid*="output" i]):not([data-testid*="input" i]):not([data-testid*="header" i]):not([data-testid*="toolbar" i]):not([data-testid*="action" i])',
+  ];
   let cellEls = [];
-  for (const ed of editors) {
+  for (const sel of cellSelectors) {
+    const found = Array.from(document.querySelectorAll(sel));
+    const top = found.filter((el) => !found.some((o) => o !== el && o.contains(el)));
+    if (top.length) { cellEls = top; break; }
+  }
+
+  // 2) Complement with one container per CodeMirror editor not already
+  //    covered: catches editors whose wrapper has no recognizable
+  //    class/testid. An editor inside an already-selected container (or in a
+  //    container that contains one) adds nothing.
+  for (const ed of Array.from(document.querySelectorAll(".cm-content, .CodeMirror"))) {
     const c = cellAncestor(ed) || ed.closest(".cm-editor") || ed.parentElement;
-    if (!c || seen.has(c)) continue;
-    seen.add(c);
+    if (!c) continue;
+    if (cellEls.some((s) => s === c || s.contains(c) || c.contains(s))) continue;
     cellEls.push(c);
   }
 
-  // 2) Fallback when no editor is in the DOM (read-only viewers): explicit
-  //    cell containers, most specific first; nested matches are dropped.
-  if (!cellEls.length) {
-    const cellSelectors = [
-      '[data-testid*="kernel-cell" i]:not([data-testid*="output" i]):not([data-testid*="input" i]):not([data-testid*="header" i]):not([data-testid*="toolbar" i]):not([data-testid*="action" i])',
-      "[data-cell-id]",
-      ".jp-Cell", // JupyterLab
-      ".cell", // Colab, Jupyter classic, older Kaggle
-      ".code_cell, .markdown_cell", // very old Jupyter
-    ];
-    for (const sel of cellSelectors) {
-      const found = Array.from(document.querySelectorAll(sel));
-      const top = found.filter((el) => !found.some((o) => o !== el && o.contains(el)));
-      if (top.length) { cellEls = top; break; }
-    }
-  }
+  // Keep the notebook order (document order).
+  cellEls.sort((a, b) =>
+    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+  );
 
   const cells = [];
   for (const el of cellEls) {
