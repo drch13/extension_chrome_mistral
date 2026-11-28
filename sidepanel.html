@@ -46,6 +46,7 @@
 
   <div class="mode-toggle">
     <button class="mode-btn active" data-mode="chat" title="Mode chat">Chat</button>
+    <button class="mode-btn" data-mode="notebook" title="Mode notebook (Kaggle, Colab, Jupyter)">Notebook</button>
     <button class="mode-btn" data-mode="stt" title="Mode transcription audio">Transcription</button>
   </div>
 
@@ -87,6 +88,28 @@
       <option value="hi">हिन्दी</option>
     </select>
   </section>
+
+  <section class="controls" id="notebookControls" hidden>
+    <label class="reason-toggle" title="Inclure les sorties d'exécution des cellules dans le contexte envoyé au modèle">
+      <input type="checkbox" id="notebookOutputsToggle" />
+      <span class="reason-toggle-track"><span class="reason-toggle-thumb"></span></span>
+      <span class="reason-toggle-label">Sorties</span>
+    </label>
+    <select id="notebookScopeSelect" class="model-select" title="Quelles cellules envoyer au modèle">
+      <option value="all">Notebook entier</option>
+      <option value="active">Cellule active seule</option>
+    </select>
+    <button id="notebookRefreshBtn" class="icon-btn" title="Recharger les cellules du notebook" aria-label="Recharger le notebook">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <path fill="currentColor" d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08a6 6 0 1 1-1.41-6.24L13 11h7V4l-2.35 2.35z"/>
+      </svg>
+    </button>
+  </section>
+
+  <details class="notebook-panel" id="notebookPanel" hidden>
+    <summary id="notebookCellsSummary">Cellules détectées</summary>
+    <div id="notebookCellsList" class="notebook-cells-list"></div>
+  </details>
 
   <main id="chat" class="chat" aria-live="polite"></main>
 

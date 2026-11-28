@@ -28,6 +28,70 @@ ici, sans numéro ni date. La publication d'une version renomme cette section
 en `[X.Y.Z] - AAAA-MM-JJ` via un commit de release, qui porte aussi le tag
 git et le bump de `manifest.json`.)*
 
+#### Contexte et objectif
+
+Sur Kaggle ou Google Colab, le mode Chat envoyait au modèle le `innerText`
+de la page entière tronqué à 64k caractères : le code des cellules y était
+noyé dans le bruit de l'interface et la troncature faisait perdre des
+cellules, si bien que le LLM ne « voyait » pas le notebook. Le mode Notebook
+extrait désormais les cellules une par une (code + sorties) et les envoie
+structurées au modèle.
+
+### Added
+
+- Troisième mode « Notebook » (bouton dans le sélecteur de mode, persisté via
+  `mistralMode`), dédié aux notebooks Kaggle, Google Colab et Jupyter.
+- Extraction structurée des cellules de l'onglet actif par script injecté :
+  détection de la plateforme (hôte), sélecteurs de cellules propres à chaque
+  éditeur (`[data-cell-id]`, `.jp-Cell`, `.cell`, `.code_cell`), source lue
+  dans l'éditeur (`.cm-content`, `.input_area`, `.inputarea`) pour éviter les
+  numéros de ligne, sorties lues dans `.output_area`/`.outputarea` (plafonnées
+  à 2000 caractères par cellule), cellule active détectée via
+  `document.activeElement`.
+- Panneau « Cellules détectées » : liste des cellules avec case à cocher
+  individuelle (seules les cellules cochées sont envoyées), option « Sorties »
+  pour inclure ou non les sorties d'exécution, portée « Notebook entier » /
+  « Cellule active seule » (avec repli sur tout le notebook si aucune cellule
+  active n'est détectée), et bouton de rafraîchissement manuel.
+- Prompt système dédié en mode Notebook : réponses en français, blocs de code
+  prêts à copier dans une cellule, explication des erreurs de sortie.
+- Le contexte envoyé au modèle est formaté cellule par cellule
+  (`----- CELLULE N (code) -----` + bloc de code + sortie), plafonné à 64k
+  caractères ; un chip de contexte indique la plateforme, le nombre de
+  cellules envoyées et la taille.
+- Préférences persistées : `mistralNotebookOutputs`, `mistralNotebookScope`.
+
+#### Fichiers modifiés
+
+- `sidepanel.html` : bouton de mode « Notebook », barre `notebookControls`
+  (toggle Sorties, select de portée, bouton rafraîchir), panneau repliable
+  `notebookPanel` avec la liste des cellules.
+- `sidepanel.css` : ajustement du sélecteur de mode à trois boutons
+  (bordure simple entre boutons) ; styles du panneau cellules.
+- `sidepanel.js` : état du mode notebook, `extractNotebook()` (script
+  injecté), `buildNotebookText()`, `fetchNotebookContent()`,
+  `renderNotebookCells()`, `refreshNotebookCells()`, `applyMode()` étendu aux
+  trois modes, `buildMessages()` avec prompt et bloc « NOTEBOOK COURANT »,
+  `send()` qui choisit la source de contexte selon le mode.
+
+#### Comportement
+
+- En mode Notebook, chaque envoi rafraîchit les cellules de l'onglet actif,
+  reconstruit le contexte à partir des cellules cochées et réutilise le moteur
+  de chat existant (bulles, historique des conversations, streaming,
+  réflexion). La sélection de texte de la page reste jointe à la question
+  comme en mode Chat.
+
+#### Limites connues
+
+- La détection du type de cellule (code/markdown) repose sur des heuristiques
+  de classes/attributs DOM ; une cellule mal typée n'empêche pas l'envoi de
+  son contenu.
+- Si le notebook dépasse 64k caractères de contexte, la fin est tronquée
+  (marqueur `[…tronqué]`) sans stratégie de compression par cellule.
+- Les plateformes non reconnues utilisent les sélecteurs génériques ; si
+  aucune cellule n'est trouvée, le mode se comporte comme le mode Chat.
+
 ---
 
 ## [1.8.0] - 2026-11-13 — Sécurité : manifeste au moindre privilège
