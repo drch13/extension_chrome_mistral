@@ -1589,10 +1589,12 @@ function extractNotebook() {
 
   // Nearest ancestor that looks like a cell container (Kaggle's editor uses
   // data-testid="kernel-cell…", JupyterLab .jp-Cell, Colab/classic .cell…).
+  // Sub-parts of a cell (input/output/header/toolbar) are excluded so the
+  // walk stops at the cell wrapper itself.
   const cellAncestor = (el) =>
     el && el.closest(
-      '[data-testid*="cell" i], [data-cell-id], .jp-Cell, .cell, ' +
-      '.code_cell, .markdown_cell, [class*="cell" i]'
+      '[data-testid*="cell" i]:not([data-testid*="input" i]):not([data-testid*="output" i]):not([data-testid*="header" i]):not([data-testid*="toolbar" i]), ' +
+      '[data-cell-id], .jp-Cell, .cell, .code_cell, .markdown_cell, [class*="cell" i]'
     );
 
   const activeEl = cellAncestor(document.activeElement);
@@ -1621,35 +1623,33 @@ function extractNotebook() {
     el.querySelector(".jp-OutputArea") ||
     el.querySelector(".output");
 
-  // 1) Explicit cell containers, most specific first; the first selector
-  //    yielding cells wins. Nested matches are dropped (dedup).
-  const cellSelectors = [
-    '[data-testid="kernel-cell"]', // Kaggle editor cell wrapper
-    '[data-testid*="kernel-cell" i]:not([data-testid*="output" i]):not([data-testid*="input" i])',
-    "[data-cell-id]",
-    ".jp-Cell", // JupyterLab
-    ".cell", // Colab, Jupyter classic, older Kaggle
-    ".code_cell, .markdown_cell", // very old Jupyter
-  ];
+  // 1) One CodeMirror editor per cell is the most reliable cell count (code
+  //    AND markdown cells each host an editor, even when hidden in preview).
+  //    Walk up from each editor to its cell container, dedup by container.
+  const editors = Array.from(document.querySelectorAll(".cm-content, .CodeMirror"));
+  const seen = new Set();
   let cellEls = [];
-  for (const sel of cellSelectors) {
-    const found = Array.from(document.querySelectorAll(sel));
-    const top = found.filter((el) => !found.some((o) => o !== el && o.contains(el)));
-    if (top.length) { cellEls = top; break; }
+  for (const ed of editors) {
+    const c = cellAncestor(ed) || ed.closest(".cm-editor") || ed.parentElement;
+    if (!c || seen.has(c)) continue;
+    seen.add(c);
+    cellEls.push(c);
   }
 
-  // 2) Generic fallback: one CodeMirror editor per cell. Walk up from each
-  //    editor to its cell container; if none matches, the editor itself is
-  //    the cell. This covers editors whose container classes are generated
-  //    (CSS-in-JS) and editors embedded in an iframe.
+  // 2) Fallback when no editor is in the DOM (read-only viewers): explicit
+  //    cell containers, most specific first; nested matches are dropped.
   if (!cellEls.length) {
-    const editors = Array.from(document.querySelectorAll(".cm-content, .CodeMirror"));
-    const seen = new Set();
-    for (const ed of editors) {
-      const c = cellAncestor(ed) || ed.closest(".cm-editor") || ed.parentElement;
-      if (!c || seen.has(c)) continue;
-      seen.add(c);
-      cellEls.push(c);
+    const cellSelectors = [
+      '[data-testid*="kernel-cell" i]:not([data-testid*="output" i]):not([data-testid*="input" i]):not([data-testid*="header" i]):not([data-testid*="toolbar" i]):not([data-testid*="action" i])',
+      "[data-cell-id]",
+      ".jp-Cell", // JupyterLab
+      ".cell", // Colab, Jupyter classic, older Kaggle
+      ".code_cell, .markdown_cell", // very old Jupyter
+    ];
+    for (const sel of cellSelectors) {
+      const found = Array.from(document.querySelectorAll(sel));
+      const top = found.filter((el) => !found.some((o) => o !== el && o.contains(el)));
+      if (top.length) { cellEls = top; break; }
     }
   }
 

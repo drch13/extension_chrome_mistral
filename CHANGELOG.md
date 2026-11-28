@@ -103,6 +103,12 @@ structurées au modèle.
   l'éditeur Kaggle (`kernel-cell`, `kernel-cell-output`) et un repli
   générique fondé sur les éditeurs CodeMirror (`.cm-content` / `.CodeMirror`)
   qui remonte au conteneur de cellule le plus proche.
+- Mode Notebook : sur-comptage des cellules sur Kaggle (sous-éléments
+  `kernel-cell-header`/`-toolbar`/… comptés comme des cellules). La détection
+  compte désormais un éditeur CodeMirror par cellule (code et markdown en
+  ont chacun un, même masqué en aperçu) et remonte à son conteneur ; les
+  sélecteurs de conteneurs explicites ne servent plus que de repli quand
+  aucun éditeur n'est présent (visionneuse en lecture seule).
 
 ---
 
