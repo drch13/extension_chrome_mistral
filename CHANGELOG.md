@@ -28,6 +28,10 @@ ici, sans numéro ni date. La publication d'une version renomme cette section
 en `[X.Y.Z] - AAAA-MM-JJ` via un commit de release, qui porte aussi le tag
 git et le bump de `manifest.json`.)*
 
+---
+
+## [1.9.0] - 2026-11-28 — Mode Notebook (Kaggle, Colab, Jupyter)
+
 #### Contexte et objectif
 
 Sur Kaggle ou Google Colab, le mode Chat envoyait au modèle le `innerText`
