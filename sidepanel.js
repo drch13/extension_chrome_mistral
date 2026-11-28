@@ -457,15 +457,27 @@ function modelSupportsReasoning(model) {
     model === "zai-glm-5-3";
 }
 
-// Effort sent to the API for a given model and toggle state. The parameter is
-// always sent explicitly: reasoning-native models (mistral-large-4-0,
-// zai-glm-5-3) emit a thinking chunk even when reasoning_effort is omitted,
-// so toggle-off must be explicit too — "none" where supported (Small /
-// Medium), "low" otherwise (Large 4 and GLM 5.3 have no "none").
+// Effort sent to the API for a given model, toggle state and current mode.
+// The parameter is always sent explicitly: reasoning-native models
+// (mistral-large-4-0, zai-glm-5-3) emit a thinking chunk even when
+// reasoning_effort is omitted, so toggle-off must be explicit too.
+//
+// Toggle OFF (Chat and Notebook alike): "none" where supported (Small 4 /
+// Medium 3.5), "low" otherwise (Large 4 and GLM 5.3 reject "none").
+// Toggle ON, Chat: "high", except "medium" on Large 4 (balance quality /
+// latency for general chat).
+// Toggle ON, Notebook: reasoning pushed harder for code work — "high"
+// everywhere, "max" on GLM 5.3.
 function reasoningEffortFor(model, enabled) {
   if (!modelSupportsReasoning(model)) return null;
-  if (enabled) return "high";
-  return model === "zai-glm-5-3" || model === "mistral-large-4-0" ? "low" : "none";
+  if (!enabled) {
+    return model === "zai-glm-5-3" || model === "mistral-large-4-0" ? "low" : "none";
+  }
+  if (currentMode === "notebook") {
+    return model === "zai-glm-5-3" ? "max" : "high";
+  }
+  if (model === "mistral-large-4-0") return "medium";
+  return "high";
 }
 
 function syncReasoningToggleAvailability() {
@@ -1916,7 +1928,9 @@ function buildMessages() {
 
 async function streamMistral(question) {
   const effort = reasoningEffortFor(currentModel, reasoningEnabled);
-  const useReasoning = effort === "high";
+  // Any ON effort (high/medium/max) may emit a thinking chunk that counts
+  // toward the completion budget, so give headroom whenever it is enabled.
+  const useReasoning = reasoningEnabled;
   const body = {
     model: currentModel,
     messages: buildMessages(),

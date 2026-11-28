@@ -107,6 +107,20 @@ structurées au modèle.
   envoyait `none` → requête rejetée par l'API. Toggle off envoie désormais
   `low` pour Large 4 (comme pour `zai-glm-5-3`, qui n'a pas `none` non plus).
   `none` reste envoyé pour Small 4 / Medium 3.5, qui le supportent toujours.
+
+### Changed
+
+- Matrice de réflexion dépendant du mode (Chat / Notebook), du toggle et du
+  modèle — `reasoningEffortFor()` :
+  - toggle OFF (Chat et Notebook) : Small 4 / Medium 3.5 → `none`, Large 4 /
+    GLM 5.3 → `low` ;
+  - toggle ON, mode Chat : Small 4 / Medium 3.5 / GLM 5.3 → `high`,
+    Large 4 → `medium` ;
+  - toggle ON, mode Notebook : Small 4 / Medium 3.5 / Large 4 → `high`,
+    GLM 5.3 → `max`.
+- `max_tokens` passe à 8000 dès que le toggle « Réflexion » est ON (et plus
+  seulement pour `high`), car `medium` et `max` émettent aussi un chunk
+  thinking qui compte dans le budget de complétion.
 - Mode Notebook : aucune cellule détectée sur Kaggle. L'éditeur Kaggle
   embarque les cellules avec des `data-testid="kernel-cell…"`, souvent dans
   une iframe, que l'injection par défaut (frame principal uniquement) ne
