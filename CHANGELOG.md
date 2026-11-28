@@ -121,6 +121,14 @@ structurées au modèle.
 - `max_tokens` passe à 8000 dès que le toggle « Réflexion » est ON (et plus
   seulement pour `high`), car `medium` et `max` émettent aussi un chunk
   thinking qui compte dans le budget de complétion.
+
+### Added
+
+- Deux icônes SVG par onglet du sélecteur de mode : Chat = `graphic_eq`
+  (barres de son) + `question_answer` (bulles de discussion) ; Notebook =
+  `show_chart` (courbe) + `computer` (écran) ; Transcription = `mic` (micro)
+  + `public` (globe terrestre). Icônes 14px en `currentColor`, alignées avec
+  le libellé dans le bouton.
 - Mode Notebook : aucune cellule détectée sur Kaggle. L'éditeur Kaggle
   embarque les cellules avec des `data-testid="kernel-cell…"`, souvent dans
   une iframe, que l'injection par défaut (frame principal uniquement) ne

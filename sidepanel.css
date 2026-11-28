@@ -80,6 +80,10 @@ body {
 }
 .mode-btn {
   flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--muted);
@@ -90,6 +94,7 @@ body {
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
+.mode-ico { flex: 0 0 auto; display: block; }
 .mode-btn:first-child { border-radius: 8px 0 0 8px; }
 .mode-btn:last-child { border-radius: 0 8px 8px 0; }
 .mode-btn + .mode-btn { border-left: none; }
