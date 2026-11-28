@@ -1787,6 +1787,9 @@ function renderNotebookCells() {
     cb.type = "checkbox";
     cb.checked = !!c.included;
     cb.addEventListener("change", () => { c.included = cb.checked; updateNbCheckedCount(); });
+    const num = document.createElement("span");
+    num.className = "nb-num";
+    num.textContent = "#" + c.index;
     const badge = document.createElement("span");
     badge.className = "nb-type nb-type-" + c.type;
     badge.textContent = c.type === "markdown" ? "md" : "py";
@@ -1795,9 +1798,10 @@ function renderNotebookCells() {
     const firstLine = (c.source.split("\n").find((l) => l.trim()) || "").trim();
     const excerpt = firstLine.length > 48 ? firstLine.slice(0, 48) + "…" : firstLine;
     const sizeK = Math.round(((c.source.length + c.output.length) / 1000) * 10) / 10;
-    span.textContent = `#${c.index} ${excerpt || "(vide)"} · ${sizeK}k car.`;
+    span.textContent = `${excerpt || "(vide)"} · ${sizeK}k car.`;
     if (firstLine) span.title = firstLine;
     label.appendChild(cb);
+    label.appendChild(num);
     label.appendChild(badge);
     label.appendChild(span);
     notebookCellsList.appendChild(label);

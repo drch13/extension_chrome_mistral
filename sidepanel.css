@@ -161,26 +161,42 @@ body {
   margin-top: 6px;
   max-height: min(38vh, 240px);
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
+.notebook-cells-list::-webkit-scrollbar { width: 8px; }
+.notebook-cells-list::-webkit-scrollbar-track { background: transparent; }
+.notebook-cells-list::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+.notebook-cells-list::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 .nb-cell {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 6px;
+  gap: 8px;
+  padding: 5px 8px;
   border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 12.5px;
 }
 .nb-cell:hover { background: var(--bubble-ai); }
 .nb-cell input { accent-color: var(--accent); margin: 0; flex: 0 0 auto; }
+.nb-num {
+  flex: 0 0 30px;
+  text-align: right;
+  color: var(--muted);
+  font-size: 11px;
+}
 .nb-type {
   flex: 0 0 auto;
   font-size: 10px;
   font-weight: 600;
   line-height: 1.4;
-  padding: 1px 5px;
+  padding: 2px 6px;
   border-radius: 4px;
 }
 .nb-type-code { background: var(--accent-soft); color: var(--accent); }
