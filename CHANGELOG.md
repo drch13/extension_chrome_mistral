@@ -100,6 +100,13 @@ structurées au modèle.
 
 ### Fixed
 
+- `reasoning_effort` pour `mistral-large-4-0` avec le toggle « Réflexion » off :
+  la documentation Mistral actuelle indique que Large 4 accepte uniquement
+  `low` / `medium` / `high` et **rejette `none`** (il raisonne toujours ;
+  `low` = raisonnement minimal, chunk thinking quand même renvoyé). Le code
+  envoyait `none` → requête rejetée par l'API. Toggle off envoie désormais
+  `low` pour Large 4 (comme pour `zai-glm-5-3`, qui n'a pas `none` non plus).
+  `none` reste envoyé pour Small 4 / Medium 3.5, qui le supportent toujours.
 - Mode Notebook : aucune cellule détectée sur Kaggle. L'éditeur Kaggle
   embarque les cellules avec des `data-testid="kernel-cell…"`, souvent dans
   une iframe, que l'injection par défaut (frame principal uniquement) ne

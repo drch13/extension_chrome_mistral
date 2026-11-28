@@ -442,12 +442,14 @@ async function saveApiKey(key) {
   await chrome.storage.local.set({ mistralApiKey: apiKey });
 }
 
-// reasoning_effort is documented for all four exposed models:
-// mistral-small-latest, mistral-medium-latest and mistral-large-4-0 accept
-// "high"/"none"; zai-glm-5-3 accepts "low"/"high"/"max" (no "none") and
-// always returns content as a list of thinking/text chunks, which the
-// streaming parser already handles. The effort value sent for each state
-// is decided by reasoningEffortFor below.
+// reasoning_effort per model (docs.mistral.ai, checked 2026-11):
+// - mistral-small-latest / mistral-medium-latest: "none" (minimal thinking,
+//   thinking chunk omitted) and "high" (full thinking chunk).
+// - mistral-large-4-0: "low" / "medium" / "high" ONLY — Large 4 rejects
+//   "none"/"minimal"/"xhigh"/"max" (it always reasons; "low" is the least)
+//   and still returns a thinking chunk at every level.
+// - zai-glm-5-3: "low" / "high" / "max" (no "none"); content is always a list
+//   of thinking/text chunks, which the streaming parser already handles.
 function modelSupportsReasoning(model) {
   return model === "mistral-small-latest" ||
     model === "mistral-medium-latest" ||
@@ -455,15 +457,15 @@ function modelSupportsReasoning(model) {
     model === "zai-glm-5-3";
 }
 
-// Effort sent to the API for a given model and toggle state. Reasoning-
-// native models (mistral-large-4-0, zai-glm-5-3) emit a thinking chunk
-// even when reasoning_effort is omitted, so the toggle-off case must be
-// explicit: "none" on Mistral models omits the thinking chunk per the
-// docs; zai-glm-5-3 has no "none", "low" is the minimum it accepts.
+// Effort sent to the API for a given model and toggle state. The parameter is
+// always sent explicitly: reasoning-native models (mistral-large-4-0,
+// zai-glm-5-3) emit a thinking chunk even when reasoning_effort is omitted,
+// so toggle-off must be explicit too — "none" where supported (Small /
+// Medium), "low" otherwise (Large 4 and GLM 5.3 have no "none").
 function reasoningEffortFor(model, enabled) {
   if (!modelSupportsReasoning(model)) return null;
   if (enabled) return "high";
-  return model === "zai-glm-5-3" ? "low" : "none";
+  return model === "zai-glm-5-3" || model === "mistral-large-4-0" ? "low" : "none";
 }
 
 function syncReasoningToggleAvailability() {
