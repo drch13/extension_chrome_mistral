@@ -109,6 +109,9 @@ const notebookControls = document.getElementById("notebookControls");
 const notebookPanel = document.getElementById("notebookPanel");
 const notebookCellsSummary = document.getElementById("notebookCellsSummary");
 const notebookCellsList = document.getElementById("notebookCellsList");
+const nbCheckAll = document.getElementById("nbCheckAll");
+const nbUncheckAll = document.getElementById("nbUncheckAll");
+const nbCheckedCount = document.getElementById("nbCheckedCount");
 const notebookOutputsToggle = document.getElementById("notebookOutputsToggle");
 const notebookScopeSelect = document.getElementById("notebookScopeSelect");
 const notebookRefreshBtn = document.getElementById("notebookRefreshBtn");
@@ -1752,12 +1755,24 @@ async function fetchNotebookContent() {
   };
 }
 
+function updateNbCheckedCount() {
+  if (!notebookState || !Array.isArray(notebookState.cells)) {
+    nbCheckedCount.textContent = "";
+    return;
+  }
+  const total = notebookState.cells.length;
+  const checked = notebookState.cells.filter((c) => c.included !== false).length;
+  nbCheckedCount.textContent = `${checked}/${total} envoyées`;
+}
+
 // Rebuild the cell picker list from notebookState. Each cell gets a checkbox;
-// only checked cells are sent to the model on the next question.
+// only checked cells are sent to the model on the next question. The label
+// shows the first source line so cells are recognizable without opening them.
 function renderNotebookCells() {
   if (!notebookState || !Array.isArray(notebookState.cells)) {
     notebookCellsSummary.textContent = "Aucune cellule détectée sur cette page";
     notebookCellsList.innerHTML = "";
+    updateNbCheckedCount();
     return;
   }
   const cells = notebookState.cells;
@@ -1771,15 +1786,36 @@ function renderNotebookCells() {
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.checked = !!c.included;
-    cb.addEventListener("change", () => { c.included = cb.checked; });
+    cb.addEventListener("change", () => { c.included = cb.checked; updateNbCheckedCount(); });
+    const badge = document.createElement("span");
+    badge.className = "nb-type nb-type-" + c.type;
+    badge.textContent = c.type === "markdown" ? "md" : "py";
     const span = document.createElement("span");
+    span.className = "nb-cell-label";
+    const firstLine = (c.source.split("\n").find((l) => l.trim()) || "").trim();
+    const excerpt = firstLine.length > 48 ? firstLine.slice(0, 48) + "…" : firstLine;
     const sizeK = Math.round(((c.source.length + c.output.length) / 1000) * 10) / 10;
-    span.textContent = `#${c.index} ${c.type}${c.active ? " · active" : ""} · ${sizeK}k car.`;
+    span.textContent = `#${c.index} ${excerpt || "(vide)"} · ${sizeK}k car.`;
+    if (firstLine) span.title = firstLine;
     label.appendChild(cb);
+    label.appendChild(badge);
     label.appendChild(span);
     notebookCellsList.appendChild(label);
   }
+  updateNbCheckedCount();
 }
+
+nbCheckAll.addEventListener("click", () => {
+  if (!notebookState) return;
+  for (const c of notebookState.cells) c.included = true;
+  renderNotebookCells();
+});
+
+nbUncheckAll.addEventListener("click", () => {
+  if (!notebookState) return;
+  for (const c of notebookState.cells) c.included = false;
+  renderNotebookCells();
+});
 
 // Re-extract the notebook from the active tab and refresh the cell picker.
 async function refreshNotebookCells(announce = true) {

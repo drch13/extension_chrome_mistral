@@ -52,7 +52,11 @@ structurées au modèle.
   individuelle (seules les cellules cochées sont envoyées), option « Sorties »
   pour inclure ou non les sorties d'exécution, portée « Notebook entier » /
   « Cellule active seule » (avec repli sur tout le notebook si aucune cellule
-  active n'est détectée), et bouton de rafraîchissement manuel.
+  active n'est détectée), et bouton de rafraîchissement manuel. Chaque ligne
+  affiche une pastille `py`/`md`, l'extrait de la première ligne de la cellule
+  et sa taille ; un compteur « N/M envoyées » et des boutons « Tout cocher » /
+  « Tout décocher » complètent la liste (défilante, jusqu'à 38 % de la hauteur
+  du panneau).
 - Prompt système dédié en mode Notebook : réponses en français, blocs de code
   prêts à copier dans une cellule, explication des erreurs de sortie.
 - Le contexte envoyé au modèle est formaté cellule par cellule
