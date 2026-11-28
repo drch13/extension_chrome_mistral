@@ -1563,8 +1563,9 @@ selectionClear.addEventListener("click", async () => {
 
 const NOTEBOOK_TEXT_MAX = 64000;
 
-// Executed in the active tab's page via chrome.scripting: must be fully
-// self-contained (no closure variables — the function source is serialized).
+// Executed in the active tab's page (or in each of its frames) via
+// chrome.scripting: must be fully self-contained (no closure variables —
+// the function source is serialized).
 function extractNotebook() {
   const OUTPUT_MAX = 2000; // per-cell output cap
   const title = document.title || "";
@@ -1576,26 +1577,6 @@ function extractNotebook() {
   else if (/(^|\.)colab\.research\.google\.com$/.test(host)) platform = "colab";
   else if (/(^|\.)(localhost|127\.0\.0\.1)$/.test(host) || /jupyter/i.test(host)) platform = "jupyter";
 
-  // Cell selectors, most specific first; the first one yielding cells wins.
-  const cellSelectors = [
-    "[data-cell-id]", // Kaggle editor
-    ".jp-Cell", // JupyterLab
-    ".cell", // Colab, Jupyter classic, older Kaggle
-    ".code_cell, .markdown_cell", // very old Jupyter
-  ];
-
-  let cellEls = [];
-  for (const sel of cellSelectors) {
-    const found = Array.from(document.querySelectorAll(sel));
-    // Drop elements nested inside another matched element (dedup).
-    const top = found.filter((el) => !found.some((o) => o !== el && o.contains(el)));
-    if (top.length) { cellEls = top; break; }
-  }
-
-  const activeEl = document.activeElement
-    ? document.activeElement.closest("[data-cell-id], .jp-Cell, .cell, .code_cell, .markdown_cell")
-    : null;
-
   const textOf = (el, max) => {
     if (!el) return "";
     let t = (el.innerText || el.textContent || "")
@@ -1606,41 +1587,88 @@ function extractNotebook() {
     return t;
   };
 
-  const cells = [];
-  cellEls.forEach((el) => {
-    // Prefer the editor content so CodeMirror gutters / line numbers don't leak in.
-    const editor =
-      el.querySelector(".cm-content") ||
-      el.querySelector(".input_area .CodeMirror") ||
-      el.querySelector(".input_area") ||
-      el.querySelector(".inputarea .CodeMirror") ||
-      el.querySelector(".inputarea") ||
-      el.querySelector(".input");
-    const outputEl =
-      el.querySelector(".output_area") ||
-      el.querySelector(".outputarea") ||
-      el.querySelector(".jp-OutputArea") ||
-      el.querySelector(".output");
+  // Nearest ancestor that looks like a cell container (Kaggle's editor uses
+  // data-testid="kernel-cell…", JupyterLab .jp-Cell, Colab/classic .cell…).
+  const cellAncestor = (el) =>
+    el && el.closest(
+      '[data-testid*="cell" i], [data-cell-id], .jp-Cell, .cell, ' +
+      '.code_cell, .markdown_cell, [class*="cell" i]'
+    );
+
+  const activeEl = cellAncestor(document.activeElement);
+
+  const isMarkdownEl = (el) => {
     const cls = typeof el.className === "string" ? el.className : "";
-    const dtype = el.getAttribute("data-type") || el.getAttribute("data-cell-type") || "";
-    let type = "code";
-    if (/markdown/i.test(dtype) || /markdown|text_cell/i.test(cls) ||
-        el.matches(".markdown_cell, .jp-MarkdownCell, .text_cell")) {
-      type = "markdown";
-    } else if (!editor && !outputEl) {
-      type = "markdown";
+    const tid = (el.getAttribute && el.getAttribute("data-testid")) || "";
+    const dtype = (el.getAttribute && (el.getAttribute("data-type") || el.getAttribute("data-cell-type"))) || "";
+    return /markdown/i.test(tid) || /markdown/i.test(dtype) ||
+      /markdown|text_cell/i.test(cls) ||
+      el.matches(".markdown_cell, .jp-MarkdownCell, .text_cell");
+  };
+
+  // Prefer the editor content so CodeMirror gutters / line numbers don't leak in.
+  const editorOf = (el) =>
+    el.querySelector(".cm-content") ||
+    el.querySelector(".CodeMirror") ||
+    el.querySelector(".input_area") ||
+    el.querySelector(".inputarea") ||
+    el.querySelector(".input");
+
+  const outputOf = (el) =>
+    el.querySelector('[data-testid="kernel-cell-output"]') || // Kaggle editor
+    el.querySelector(".output_area") ||
+    el.querySelector(".outputarea") ||
+    el.querySelector(".jp-OutputArea") ||
+    el.querySelector(".output");
+
+  // 1) Explicit cell containers, most specific first; the first selector
+  //    yielding cells wins. Nested matches are dropped (dedup).
+  const cellSelectors = [
+    '[data-testid="kernel-cell"]', // Kaggle editor cell wrapper
+    '[data-testid*="kernel-cell" i]:not([data-testid*="output" i]):not([data-testid*="input" i])',
+    "[data-cell-id]",
+    ".jp-Cell", // JupyterLab
+    ".cell", // Colab, Jupyter classic, older Kaggle
+    ".code_cell, .markdown_cell", // very old Jupyter
+  ];
+  let cellEls = [];
+  for (const sel of cellSelectors) {
+    const found = Array.from(document.querySelectorAll(sel));
+    const top = found.filter((el) => !found.some((o) => o !== el && o.contains(el)));
+    if (top.length) { cellEls = top; break; }
+  }
+
+  // 2) Generic fallback: one CodeMirror editor per cell. Walk up from each
+  //    editor to its cell container; if none matches, the editor itself is
+  //    the cell. This covers editors whose container classes are generated
+  //    (CSS-in-JS) and editors embedded in an iframe.
+  if (!cellEls.length) {
+    const editors = Array.from(document.querySelectorAll(".cm-content, .CodeMirror"));
+    const seen = new Set();
+    for (const ed of editors) {
+      const c = cellAncestor(ed) || ed.closest(".cm-editor") || ed.parentElement;
+      if (!c || seen.has(c)) continue;
+      seen.add(c);
+      cellEls.push(c);
     }
+  }
+
+  const cells = [];
+  for (const el of cellEls) {
+    const editor = editorOf(el) || (el.matches(".cm-content, .CodeMirror") ? el : null);
+    const outputEl = outputOf(el) || (el.parentElement ? outputOf(el.parentElement) : null);
     const source = textOf(editor || el, 0);
     const output = outputEl ? textOf(outputEl, OUTPUT_MAX) : "";
-    if (!source && !output) return;
+    if (!source && !output) continue;
+    const type = isMarkdownEl(el) ? "markdown" : (editor || outputEl ? "code" : "markdown");
     cells.push({
       index: cells.length + 1,
       type,
       source,
       output,
-      active: !!activeEl && (el === activeEl || el.contains(activeEl)),
+      active: !!activeEl && (el === activeEl || el.contains(activeEl) || activeEl.contains(el)),
     });
-  });
+  }
 
   return { platform, title, url, cells };
 }
@@ -1684,11 +1712,25 @@ async function fetchNotebookContent() {
     return { url: tab.url, title: tab.title, text: "", notebook: null };
   }
   try {
-    const [{ result }] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
+    // Notebook editors (Kaggle in particular) may embed the cells in an
+    // iframe, so inject into every frame of the tab and keep the frame that
+    // returned the most cells.
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
       func: extractNotebook,
     });
-    notebookState = result || null;
+    console.log("[notebook] frames:", (results || []).map((r) => ({
+      frameId: r.frameId,
+      cells: r.result && Array.isArray(r.result.cells) ? r.result.cells.length : 0,
+    })));
+    let best = null;
+    for (const r of results || []) {
+      const res = r && r.result;
+      if (res && Array.isArray(res.cells) && (!best || res.cells.length > best.cells.length)) {
+        best = res;
+      }
+    }
+    notebookState = best;
   } catch (err) {
     console.warn("extractNotebook failed:", err);
     notebookState = null;
@@ -1700,7 +1742,7 @@ async function fetchNotebookContent() {
   const selected = notebookState.cells.filter((c) => c.included !== false);
   return {
     url: tab.url,
-    title: notebookState.title || tab.title,
+    title: tab.title || notebookState.title,
     text: buildNotebookText(notebookState, selected),
     notebook: notebookState,
   };

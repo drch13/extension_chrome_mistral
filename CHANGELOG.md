@@ -92,6 +92,18 @@ structurées au modèle.
 - Les plateformes non reconnues utilisent les sélecteurs génériques ; si
   aucune cellule n'est trouvée, le mode se comporte comme le mode Chat.
 
+### Fixed
+
+- Mode Notebook : aucune cellule détectée sur Kaggle. L'éditeur Kaggle
+  embarque les cellules avec des `data-testid="kernel-cell…"`, souvent dans
+  une iframe, que l'injection par défaut (frame principal uniquement) ne
+  voyait pas. L'extraction injecte désormais le script dans **tous les
+  frames** de l'onglet (`allFrames: true`) et retient le frame qui retourne
+  le plus de cellules ; les sélecteurs incluent les `data-testid` de
+  l'éditeur Kaggle (`kernel-cell`, `kernel-cell-output`) et un repli
+  générique fondé sur les éditeurs CodeMirror (`.cm-content` / `.CodeMirror`)
+  qui remonte au conteneur de cellule le plus proche.
+
 ---
 
 ## [1.8.0] - 2026-11-13 — Sécurité : manifeste au moindre privilège
