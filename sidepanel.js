@@ -48,6 +48,13 @@ let transcriptions = [];
 let currentTranscriptionId = null;
 const MAX_TRANSCRIPTIONS = 200;
 
+// ---- Notebook mode state ----
+// notebookState mirrors what extractNotebook() returns from the active tab:
+// { platform, title, url, cells: [{ index, type, source, output, active, included }] }
+let notebookState = null;
+let notebookOutputsEnabled = true; // include cell outputs in the context sent to the model
+let notebookScope = "all"; // "all" = whole notebook, "active" = active cell only
+
 // ---- DOM ----
 const chatEl = document.getElementById("chat");
 const promptInput = document.getElementById("promptInput");
@@ -96,6 +103,18 @@ const sttHistoryPanel = document.getElementById("sttHistoryPanel");
 const sttHistoryList = document.getElementById("sttHistoryList");
 const sttHistoryClose = document.getElementById("sttHistoryClose");
 const sttHistoryClear = document.getElementById("sttHistoryClear");
+
+// ---- Notebook DOM ----
+const notebookControls = document.getElementById("notebookControls");
+const notebookPanel = document.getElementById("notebookPanel");
+const notebookCellsSummary = document.getElementById("notebookCellsSummary");
+const notebookCellsList = document.getElementById("notebookCellsList");
+const nbCheckAll = document.getElementById("nbCheckAll");
+const nbUncheckAll = document.getElementById("nbUncheckAll");
+const nbCheckedCount = document.getElementById("nbCheckedCount");
+const notebookOutputsToggle = document.getElementById("notebookOutputsToggle");
+const notebookScopeSelect = document.getElementById("notebookScopeSelect");
+const notebookRefreshBtn = document.getElementById("notebookRefreshBtn");
 
 // ---- Helpers ----
 function escapeHtml(str) {
@@ -391,6 +410,7 @@ async function loadSettings() {
   const data = await chrome.storage.local.get([
     "mistralApiKey", "mistralModel", "mistralReasoning",
     "mistralDiarize", "mistralSTTLang", "mistralMode",
+    "mistralNotebookOutputs", "mistralNotebookScope",
   ]);
   apiKey = data.mistralApiKey || "";
   currentModel = data.mistralModel || "mistral-small-latest";
@@ -407,7 +427,13 @@ async function loadSettings() {
   diarizeToggle.checked = diarizeEnabled;
   transcribeLanguage = data.mistralSTTLang || "";
   langSelect.value = transcribeLanguage;
-  currentMode = data.mistralMode || "chat";
+  notebookOutputsEnabled = data.mistralNotebookOutputs !== false;
+  notebookOutputsToggle.checked = notebookOutputsEnabled;
+  notebookScope = data.mistralNotebookScope === "active" ? "active" : "all";
+  notebookScopeSelect.value = notebookScope;
+  currentMode = ["chat", "notebook", "stt"].includes(data.mistralMode)
+    ? data.mistralMode
+    : "chat";
   applyMode();
 }
 
@@ -416,12 +442,14 @@ async function saveApiKey(key) {
   await chrome.storage.local.set({ mistralApiKey: apiKey });
 }
 
-// reasoning_effort is documented for all four exposed models:
-// mistral-small-latest, mistral-medium-latest and mistral-large-4-0 accept
-// "high"/"none"; zai-glm-5-3 accepts "low"/"high"/"max" (no "none") and
-// always returns content as a list of thinking/text chunks, which the
-// streaming parser already handles. The effort value sent for each state
-// is decided by reasoningEffortFor below.
+// reasoning_effort per model (docs.mistral.ai, checked 2026-11):
+// - mistral-small-latest / mistral-medium-latest: "none" (minimal thinking,
+//   thinking chunk omitted) and "high" (full thinking chunk).
+// - mistral-large-4-0: "low" / "medium" / "high" ONLY — Large 4 rejects
+//   "none"/"minimal"/"xhigh"/"max" (it always reasons; "low" is the least)
+//   and still returns a thinking chunk at every level.
+// - zai-glm-5-3: "low" / "high" / "max" (no "none"); content is always a list
+//   of thinking/text chunks, which the streaming parser already handles.
 function modelSupportsReasoning(model) {
   return model === "mistral-small-latest" ||
     model === "mistral-medium-latest" ||
@@ -429,15 +457,27 @@ function modelSupportsReasoning(model) {
     model === "zai-glm-5-3";
 }
 
-// Effort sent to the API for a given model and toggle state. Reasoning-
-// native models (mistral-large-4-0, zai-glm-5-3) emit a thinking chunk
-// even when reasoning_effort is omitted, so the toggle-off case must be
-// explicit: "none" on Mistral models omits the thinking chunk per the
-// docs; zai-glm-5-3 has no "none", "low" is the minimum it accepts.
+// Effort sent to the API for a given model, toggle state and current mode.
+// The parameter is always sent explicitly: reasoning-native models
+// (mistral-large-4-0, zai-glm-5-3) emit a thinking chunk even when
+// reasoning_effort is omitted, so toggle-off must be explicit too.
+//
+// Toggle OFF (Chat and Notebook alike): "none" where supported (Small 4 /
+// Medium 3.5), "low" otherwise (Large 4 and GLM 5.3 reject "none").
+// Toggle ON, Chat: "high", except "medium" on Large 4 (balance quality /
+// latency for general chat).
+// Toggle ON, Notebook: reasoning pushed harder for code work — "high"
+// everywhere, "max" on GLM 5.3.
 function reasoningEffortFor(model, enabled) {
   if (!modelSupportsReasoning(model)) return null;
-  if (enabled) return "high";
-  return model === "zai-glm-5-3" ? "low" : "none";
+  if (!enabled) {
+    return model === "zai-glm-5-3" || model === "mistral-large-4-0" ? "low" : "none";
+  }
+  if (currentMode === "notebook") {
+    return model === "zai-glm-5-3" ? "max" : "high";
+  }
+  if (model === "mistral-large-4-0") return "medium";
+  return "high";
 }
 
 function syncReasoningToggleAvailability() {
@@ -467,9 +507,10 @@ reasoningToggle.addEventListener("change", async () => {
   await chrome.storage.local.set({ mistralReasoning: reasoningEnabled });
 });
 
-// ---- Mode switching (Chat / Transcription) ----
+// ---- Mode switching (Chat / Notebook / Transcription) ----
 function applyMode() {
   const isSTT = currentMode === "stt";
+  const isNotebook = currentMode === "notebook";
   modeBtns.forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mode === currentMode);
   });
@@ -477,10 +518,15 @@ function applyMode() {
   sttActions.hidden = !isSTT;
   chatControls.hidden = isSTT;
   sttControls.hidden = !isSTT;
+  notebookControls.hidden = !isNotebook;
+  notebookPanel.hidden = !isNotebook;
   chatEl.hidden = isSTT;
   sttArea.hidden = !isSTT;
   chatComposer.hidden = isSTT;
   sttComposer.hidden = !isSTT;
+  promptInput.placeholder = isNotebook
+    ? "Posez une question sur ce notebook (Kaggle, Colab, Jupyter)…"
+    : "Posez une question sur cette page…";
 
   // Stop selection polling in STT mode (irrelevant, and avoids tab injection).
   if (isSTT) stopSelectionPolling();
@@ -495,6 +541,7 @@ modeBtns.forEach((btn) => {
     currentMode = btn.dataset.mode;
     await chrome.storage.local.set({ mistralMode: currentMode });
     applyMode();
+    if (currentMode === "notebook") refreshNotebookCells(true);
   });
 });
 
@@ -1525,16 +1572,317 @@ selectionClear.addEventListener("click", async () => {
   }
 });
 
+// ---- Notebook mode (Kaggle / Colab / Jupyter) ----
+// In chat mode the whole page text is sent as context; on notebook platforms
+// the cells drown in UI noise and the 64k cap drops real cells. In notebook
+// mode we instead extract the cells one by one (source + optional output) and
+// send them structured, so the model actually sees the code.
+
+const NOTEBOOK_TEXT_MAX = 64000;
+
+// Executed in the active tab's page (or in each of its frames) via
+// chrome.scripting: must be fully self-contained (no closure variables —
+// the function source is serialized).
+function extractNotebook() {
+  const OUTPUT_MAX = 2000; // per-cell output cap
+  const title = document.title || "";
+  const url = location.href;
+  const host = location.hostname || "";
+
+  let platform = "generic";
+  if (/(^|\.)kaggle\.com$/.test(host)) platform = "kaggle";
+  else if (/(^|\.)colab\.research\.google\.com$/.test(host)) platform = "colab";
+  else if (/(^|\.)(localhost|127\.0\.0\.1)$/.test(host) || /jupyter/i.test(host)) platform = "jupyter";
+
+  const textOf = (el, max) => {
+    if (!el) return "";
+    let t = (el.innerText || el.textContent || "")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    if (max && t.length > max) t = t.slice(0, max) + "\n[…tronqué]";
+    return t;
+  };
+
+  // Nearest ancestor that looks like a cell container (Kaggle's editor uses
+  // data-testid="kernel-cell…", JupyterLab .jp-Cell, Colab/classic .cell…).
+  // Sub-parts of a cell (input/output/header/toolbar) are excluded so the
+  // walk stops at the cell wrapper itself.
+  const cellAncestor = (el) =>
+    el && el.closest(
+      '[data-testid*="cell" i]:not([data-testid*="input" i]):not([data-testid*="output" i]):not([data-testid*="header" i]):not([data-testid*="toolbar" i]), ' +
+      '[data-cell-id], .jp-Cell, .cell, .code_cell, .markdown_cell'
+    );
+
+  const activeEl = cellAncestor(document.activeElement);
+
+  const isMarkdownEl = (el) => {
+    const cls = typeof el.className === "string" ? el.className : "";
+    const tid = (el.getAttribute && el.getAttribute("data-testid")) || "";
+    const dtype = (el.getAttribute && (el.getAttribute("data-type") || el.getAttribute("data-cell-type"))) || "";
+    return /markdown/i.test(tid) || /markdown/i.test(dtype) ||
+      /markdown|text_cell/i.test(cls) ||
+      el.matches(".markdown_cell, .jp-MarkdownCell, .text_cell");
+  };
+
+  // Prefer the editor content so CodeMirror gutters / line numbers don't leak in.
+  const editorOf = (el) =>
+    el.querySelector(".cm-content") ||
+    el.querySelector(".CodeMirror") ||
+    el.querySelector(".input_area") ||
+    el.querySelector(".inputarea") ||
+    el.querySelector(".input");
+
+  const outputOf = (el) =>
+    el.querySelector('[data-testid="kernel-cell-output"]') || // Kaggle editor
+    el.querySelector(".output_area") ||
+    el.querySelector(".outputarea") ||
+    el.querySelector(".jp-OutputArea") ||
+    el.querySelector(".output");
+
+  // 1) Explicit cell containers, most specific first; the first selector
+  //    yielding cells wins. Nested matches are dropped (dedup).
+  const cellSelectors = [
+    '[data-testid="kernel-cell"]', // Kaggle editor cell wrapper
+    "[data-cell-id]",
+    ".jp-Cell", // JupyterLab
+    ".cell", // Colab, Jupyter classic, older Kaggle
+    ".code_cell, .markdown_cell", // very old Jupyter
+    // Last resort: any kernel-cell testid that is not a sub-part of a cell.
+    '[data-testid*="kernel-cell" i]:not([data-testid*="output" i]):not([data-testid*="input" i]):not([data-testid*="header" i]):not([data-testid*="toolbar" i]):not([data-testid*="action" i])',
+  ];
+  let cellEls = [];
+  for (const sel of cellSelectors) {
+    const found = Array.from(document.querySelectorAll(sel));
+    const top = found.filter((el) => !found.some((o) => o !== el && o.contains(el)));
+    if (top.length) { cellEls = top; break; }
+  }
+
+  // 2) Complement with one container per CodeMirror editor not already
+  //    covered: catches editors whose wrapper has no recognizable
+  //    class/testid. An editor inside an already-selected container (or in a
+  //    container that contains one) adds nothing.
+  for (const ed of Array.from(document.querySelectorAll(".cm-content, .CodeMirror"))) {
+    const c = cellAncestor(ed) || ed.closest(".cm-editor") || ed.parentElement;
+    if (!c) continue;
+    if (cellEls.some((s) => s === c || s.contains(c) || c.contains(s))) continue;
+    cellEls.push(c);
+  }
+
+  // Keep the notebook order (document order).
+  cellEls.sort((a, b) =>
+    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+  );
+
+  const cells = [];
+  for (const el of cellEls) {
+    const editor = editorOf(el) || (el.matches(".cm-content, .CodeMirror") ? el : null);
+    const outputEl = outputOf(el) || (el.parentElement ? outputOf(el.parentElement) : null);
+    const source = textOf(editor || el, 0);
+    const output = outputEl ? textOf(outputEl, OUTPUT_MAX) : "";
+    if (!source && !output) continue;
+    const type = isMarkdownEl(el) ? "markdown" : (editor || outputEl ? "code" : "markdown");
+    cells.push({
+      index: cells.length + 1,
+      type,
+      source,
+      output,
+      active: !!activeEl && (el === activeEl || el.contains(activeEl) || activeEl.contains(el)),
+    });
+  }
+
+  return { platform, title, url, cells };
+}
+
+// Format the selected cells as the notebook context block sent to the model.
+function buildNotebookText(state, cells) {
+  const lines = [
+    `Plateforme détectée : ${state.platform}`,
+    `Titre : ${state.title || "(sans titre)"}`,
+    `URL : ${state.url || "(inconnue)"}`,
+    `Cellules envoyées : ${cells.length}/${state.cells.length}`,
+    "",
+  ];
+  for (const c of cells) {
+    lines.push(`----- CELLULE ${c.index} (${c.type})${c.active ? " — cellule active" : ""} -----`);
+    if (c.source) {
+      lines.push("```" + (c.type === "code" ? "python" : "markdown"));
+      lines.push(c.source);
+      lines.push("```");
+    }
+    if (c.output && notebookOutputsEnabled) {
+      lines.push("SORTIE D'EXÉCUTION :");
+      lines.push("```");
+      lines.push(c.output);
+      lines.push("```");
+    }
+    lines.push("");
+  }
+  let text = lines.join("\n");
+  if (text.length > NOTEBOOK_TEXT_MAX) text = text.slice(0, NOTEBOOK_TEXT_MAX) + "\n[…tronqué]";
+  return text;
+}
+
+// Extract the notebook cells from the active tab. Also refreshes the global
+// notebookState (used by the cell picker) and returns a lastContext-shaped
+// object: { url, title, text, notebook }.
+async function fetchNotebookContent() {
+  const tab = await getActiveTab();
+  if (!tab || !tab.id) return null;
+  if (/^(chrome|edge|about|chrome-extension):/i.test(tab.url || "")) {
+    return { url: tab.url, title: tab.title, text: "", notebook: null };
+  }
+  try {
+    // Notebook editors (Kaggle in particular) may embed the cells in an
+    // iframe, so inject into every frame of the tab and keep the frame that
+    // returned the most cells.
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
+      func: extractNotebook,
+    });
+    console.log("[notebook] frames:", (results || []).map((r) => ({
+      frameId: r.frameId,
+      cells: r.result && Array.isArray(r.result.cells) ? r.result.cells.length : 0,
+    })));
+    let best = null;
+    for (const r of results || []) {
+      const res = r && r.result;
+      if (res && Array.isArray(res.cells) && (!best || res.cells.length > best.cells.length)) {
+        best = res;
+      }
+    }
+    notebookState = best;
+  } catch (err) {
+    console.warn("extractNotebook failed:", err);
+    notebookState = null;
+  }
+  renderNotebookCells();
+  if (!notebookState || !Array.isArray(notebookState.cells) || notebookState.cells.length === 0) {
+    return { url: tab.url, title: tab.title, text: "", notebook: notebookState };
+  }
+  const selected = notebookState.cells.filter((c) => c.included !== false);
+  return {
+    url: tab.url,
+    title: tab.title || notebookState.title,
+    text: buildNotebookText(notebookState, selected),
+    notebook: notebookState,
+  };
+}
+
+function updateNbCheckedCount() {
+  if (!notebookState || !Array.isArray(notebookState.cells)) {
+    nbCheckedCount.textContent = "";
+    return;
+  }
+  const total = notebookState.cells.length;
+  const checked = notebookState.cells.filter((c) => c.included !== false).length;
+  nbCheckedCount.textContent = `${checked}/${total} envoyées`;
+}
+
+// Rebuild the cell picker list from notebookState. Each cell gets a checkbox;
+// only checked cells are sent to the model on the next question. The label
+// shows the first source line so cells are recognizable without opening them.
+function renderNotebookCells() {
+  if (!notebookState || !Array.isArray(notebookState.cells)) {
+    notebookCellsSummary.textContent = "Aucune cellule détectée sur cette page";
+    notebookCellsList.innerHTML = "";
+    updateNbCheckedCount();
+    return;
+  }
+  const cells = notebookState.cells;
+  const platformLabel = notebookState.platform !== "generic" ? ` · ${notebookState.platform}` : "";
+  notebookCellsSummary.textContent = `Cellules détectées : ${cells.length}${platformLabel}`;
+  notebookCellsList.innerHTML = "";
+  for (const c of cells) {
+    if (c.included === undefined) c.included = notebookScope !== "active" || c.active;
+    const label = document.createElement("label");
+    label.className = "nb-cell" + (c.active ? " active-cell" : "");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!c.included;
+    cb.addEventListener("change", () => { c.included = cb.checked; updateNbCheckedCount(); });
+    const num = document.createElement("span");
+    num.className = "nb-num";
+    num.textContent = "#" + c.index;
+    const badge = document.createElement("span");
+    badge.className = "nb-type nb-type-" + c.type;
+    badge.textContent = c.type === "markdown" ? "md" : "py";
+    const span = document.createElement("span");
+    span.className = "nb-cell-label";
+    const firstLine = (c.source.split("\n").find((l) => l.trim()) || "").trim();
+    const excerpt = firstLine.length > 48 ? firstLine.slice(0, 48) + "…" : firstLine;
+    const sizeK = Math.round(((c.source.length + c.output.length) / 1000) * 10) / 10;
+    span.textContent = `${excerpt || "(vide)"} · ${sizeK}k car.`;
+    if (firstLine) span.title = firstLine;
+    label.appendChild(cb);
+    label.appendChild(num);
+    label.appendChild(badge);
+    label.appendChild(span);
+    notebookCellsList.appendChild(label);
+  }
+  updateNbCheckedCount();
+}
+
+nbCheckAll.addEventListener("click", () => {
+  if (!notebookState) return;
+  for (const c of notebookState.cells) c.included = true;
+  renderNotebookCells();
+});
+
+nbUncheckAll.addEventListener("click", () => {
+  if (!notebookState) return;
+  for (const c of notebookState.cells) c.included = false;
+  renderNotebookCells();
+});
+
+// Re-extract the notebook from the active tab and refresh the cell picker.
+async function refreshNotebookCells(announce = true) {
+  const ctx = await fetchNotebookContent();
+  if (!announce || currentMode !== "notebook") return;
+  if (ctx && ctx.notebook && ctx.notebook.cells.length) {
+    addSystem(`Notebook rafraîchi : ${ctx.notebook.cells.length} cellule(s) détectée(s) (${ctx.notebook.platform}).`);
+  } else {
+    addSystem("Aucune cellule de notebook détectée sur l'onglet actif (Kaggle, Colab ou Jupyter attendu).");
+  }
+}
+
+notebookOutputsToggle.addEventListener("change", async () => {
+  notebookOutputsEnabled = notebookOutputsToggle.checked;
+  await chrome.storage.local.set({ mistralNotebookOutputs: notebookOutputsEnabled });
+});
+
+notebookScopeSelect.addEventListener("change", async () => {
+  notebookScope = notebookScopeSelect.value === "active" ? "active" : "all";
+  await chrome.storage.local.set({ mistralNotebookScope: notebookScope });
+  if (!notebookState) return;
+  const anyActive = notebookState.cells.some((c) => c.active);
+  // "active" scope with no detected active cell falls back to all cells so the
+  // context is never empty.
+  for (const c of notebookState.cells) {
+    c.included = notebookScope === "active" ? (c.active || !anyActive) : true;
+  }
+  renderNotebookCells();
+});
+
+notebookRefreshBtn.addEventListener("click", () => refreshNotebookCells(true));
+
 // ---- Mistral call (streamed) ----
 // Builds the message array from the system prompt + the page context + the
 // conversation history. The latest user question is already in `history`
 // (pushed by send() before calling), so it must NOT be appended again here.
 function buildMessages() {
-  let sysContent =
-    "Tu es un assistant qui aide l'utilisateur à comprendre le contenu d'une page web ou d'une page de résultats de recherche. " +
-    "Réponds en français, de façon claire et concise. " +
-    "Base-toi principalement sur le contenu fourni ci-dessous (page courante). " +
-    "Si l'information n'est pas présente, dis-le et réponds à partir de tes connaissances générales en le précisant.";
+  const isNotebookCtx = currentMode === "notebook" && !!(lastContext && lastContext.notebook);
+  let sysContent = isNotebookCtx
+    ? "Tu es un assistant spécialisé dans les notebooks Python (Kaggle, Google Colab, Jupyter). " +
+      "L'utilisateur travaille dans un notebook ouvert dans son navigateur ; le contenu du notebook courant est fourni ci-dessous, cellule par cellule (code, et éventuellement sorties d'exécution). " +
+      "Réponds en français, de façon claire et concise. " +
+      "Quand tu proposes du code, présente-le dans un bloc prêt à être copié dans une cellule. " +
+      "Quand une sortie contient une erreur, explique sa cause et propose un correctif. " +
+      "Base-toi prioritairement sur le contenu du notebook fourni ; si l'information n'est pas présente, dis-le et réponds à partir de tes connaissances générales en le précisant."
+    : "Tu es un assistant qui aide l'utilisateur à comprendre le contenu d'une page web ou d'une page de résultats de recherche. " +
+      "Réponds en français, de façon claire et concise. " +
+      "Base-toi principalement sur le contenu fourni ci-dessous (page courante). " +
+      "Si l'information n'est pas présente, dis-le et réponds à partir de tes connaissances générales en le précisant.";
 
   // The user's page excerpt is attached to the user message it belongs to (see
   // below), so deictic references like "ce passage" or "cet autre passage"
@@ -1545,7 +1893,13 @@ function buildMessages() {
     "Ta réponse doit porter prioritairement sur cet extrait ; " +
     "utilise le reste du contenu de la page comme contexte pour l'expliquer ou le préciser.";
 
-  if (lastContext && lastContext.text) {
+  if (isNotebookCtx && lastContext.text) {
+    sysContent +=
+      "\n\n" +
+      `===== NOTEBOOK COURANT =====\n` +
+      `${lastContext.text}\n` +
+      `===== FIN DU NOTEBOOK =====`;
+  } else if (lastContext && lastContext.text) {
     sysContent +=
       "\n\n" +
       `===== CONTENU DE LA PAGE COURANTE =====\n` +
@@ -1574,7 +1928,9 @@ function buildMessages() {
 
 async function streamMistral(question) {
   const effort = reasoningEffortFor(currentModel, reasoningEnabled);
-  const useReasoning = effort === "high";
+  // Any ON effort (high/medium/max) may emit a thinking chunk that counts
+  // toward the completion budget, so give headroom whenever it is enabled.
+  const useReasoning = reasoningEnabled;
   const body = {
     model: currentModel,
     messages: buildMessages(),
@@ -1715,8 +2071,8 @@ async function send() {
     return;
   }
 
-  // Grab fresh page content and selection for this question.
-  lastContext = await fetchPageContent();
+  // Grab fresh page/notebook content and selection for this question.
+  lastContext = currentMode === "notebook" ? await fetchNotebookContent() : await fetchPageContent();
   // Refresh currentSelection so it matches the page at send time.
   const selectionFresh = await pollSelectionOnce();
 
@@ -1730,7 +2086,11 @@ async function send() {
   promptInput.value = "";
 
   try {
-    if (lastContext && lastContext.text) {
+    if (lastContext && lastContext.text && lastContext.notebook) {
+      const lenK = Math.round(lastContext.text.length / 1000);
+      const nCells = lastContext.notebook.cells.filter((c) => c.included !== false).length;
+      addContextChip(`Notebook ${lastContext.notebook.platform} · ${nCells} cellule(s) · ${lenK}k car.`);
+    } else if (lastContext && lastContext.text) {
       const lenK = Math.round(lastContext.text.length / 1000);
       addContextChip(`${lastContext.title || lastContext.url} · ${lenK}k car.`);
     } else {
@@ -1793,8 +2153,9 @@ promptInput.addEventListener("input", () => {
     "Lancez la lecture de la vidéo dans l'onglet actif, puis cliquez sur « Démarrer » pour enregistrer son audio et le transcrire."
   );
   // Mirror the active tab's text selection in the preview box while open
-  // (only relevant in chat mode).
-  if (currentMode === "chat") startSelectionPolling();
+  // (chat and notebook modes).
+  if (currentMode !== "stt") startSelectionPolling();
+  if (currentMode === "notebook") refreshNotebookCells(false);
 })();
 
 // Stop polling when the side panel is closed/unloaded.
@@ -1805,7 +2166,7 @@ window.addEventListener("pagehide", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     stopSelectionPolling();
-  } else if (currentMode === "chat") {
+  } else if (currentMode !== "stt") {
     startSelectionPolling();
   }
 });

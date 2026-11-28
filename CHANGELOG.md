@@ -28,6 +28,125 @@ ici, sans numéro ni date. La publication d'une version renomme cette section
 en `[X.Y.Z] - AAAA-MM-JJ` via un commit de release, qui porte aussi le tag
 git et le bump de `manifest.json`.)*
 
+#### Contexte et objectif
+
+Sur Kaggle ou Google Colab, le mode Chat envoyait au modèle le `innerText`
+de la page entière tronqué à 64k caractères : le code des cellules y était
+noyé dans le bruit de l'interface et la troncature faisait perdre des
+cellules, si bien que le LLM ne « voyait » pas le notebook. Le mode Notebook
+extrait désormais les cellules une par une (code + sorties) et les envoie
+structurées au modèle.
+
+### Added
+
+- Troisième mode « Notebook » (bouton dans le sélecteur de mode, persisté via
+  `mistralMode`), dédié aux notebooks Kaggle, Google Colab et Jupyter.
+- Extraction structurée des cellules de l'onglet actif par script injecté :
+  détection de la plateforme (hôte), sélecteurs de cellules propres à chaque
+  éditeur (`[data-cell-id]`, `.jp-Cell`, `.cell`, `.code_cell`), source lue
+  dans l'éditeur (`.cm-content`, `.input_area`, `.inputarea`) pour éviter les
+  numéros de ligne, sorties lues dans `.output_area`/`.outputarea` (plafonnées
+  à 2000 caractères par cellule), cellule active détectée via
+  `document.activeElement`.
+- Panneau « Cellules détectées » : liste des cellules avec case à cocher
+  individuelle (seules les cellules cochées sont envoyées), option « Sorties »
+  pour inclure ou non les sorties d'exécution, portée « Notebook entier » /
+  « Cellule active seule » (avec repli sur tout le notebook si aucune cellule
+  active n'est détectée), et bouton de rafraîchissement manuel. Chaque ligne
+  affiche son numéro dans une colonne fixe, une pastille `py`/`md`, l'extrait
+  de la première ligne de la cellule et sa taille ; un compteur « N/M
+  envoyées » et des boutons « Tout cocher » / « Tout décocher » complètent la
+  liste, défilable sur jusqu'à 38 % de la hauteur du panneau (240px max) avec
+  une scrollbar visible et des lignes de 36px de haut (line-height 20px +
+  padding 8px) pour bien lire les pastilles `py`/`md`.
+- Prompt système dédié en mode Notebook : réponses en français, blocs de code
+  prêts à copier dans une cellule, explication des erreurs de sortie.
+- Le contexte envoyé au modèle est formaté cellule par cellule
+  (`----- CELLULE N (code) -----` + bloc de code + sortie), plafonné à 64k
+  caractères ; un chip de contexte indique la plateforme, le nombre de
+  cellules envoyées et la taille.
+- Préférences persistées : `mistralNotebookOutputs`, `mistralNotebookScope`.
+
+#### Fichiers modifiés
+
+- `sidepanel.html` : bouton de mode « Notebook », barre `notebookControls`
+  (toggle Sorties, select de portée, bouton rafraîchir), panneau repliable
+  `notebookPanel` avec la liste des cellules.
+- `sidepanel.css` : ajustement du sélecteur de mode à trois boutons
+  (bordure simple entre boutons) ; styles du panneau cellules.
+- `sidepanel.js` : état du mode notebook, `extractNotebook()` (script
+  injecté), `buildNotebookText()`, `fetchNotebookContent()`,
+  `renderNotebookCells()`, `refreshNotebookCells()`, `applyMode()` étendu aux
+  trois modes, `buildMessages()` avec prompt et bloc « NOTEBOOK COURANT »,
+  `send()` qui choisit la source de contexte selon le mode.
+
+#### Comportement
+
+- En mode Notebook, chaque envoi rafraîchit les cellules de l'onglet actif,
+  reconstruit le contexte à partir des cellules cochées et réutilise le moteur
+  de chat existant (bulles, historique des conversations, streaming,
+  réflexion). La sélection de texte de la page reste jointe à la question
+  comme en mode Chat.
+
+#### Limites connues
+
+- La détection du type de cellule (code/markdown) repose sur des heuristiques
+  de classes/attributs DOM ; une cellule mal typée n'empêche pas l'envoi de
+  son contenu.
+- Si le notebook dépasse 64k caractères de contexte, la fin est tronquée
+  (marqueur `[…tronqué]`) sans stratégie de compression par cellule.
+- Les plateformes non reconnues utilisent les sélecteurs génériques ; si
+  aucune cellule n'est trouvée, le mode se comporte comme le mode Chat.
+
+### Fixed
+
+- `reasoning_effort` pour `mistral-large-4-0` avec le toggle « Réflexion » off :
+  la documentation Mistral actuelle indique que Large 4 accepte uniquement
+  `low` / `medium` / `high` et **rejette `none`** (il raisonne toujours ;
+  `low` = raisonnement minimal, chunk thinking quand même renvoyé). Le code
+  envoyait `none` → requête rejetée par l'API. Toggle off envoie désormais
+  `low` pour Large 4 (comme pour `zai-glm-5-3`, qui n'a pas `none` non plus).
+  `none` reste envoyé pour Small 4 / Medium 3.5, qui le supportent toujours.
+
+### Changed
+
+- Matrice de réflexion dépendant du mode (Chat / Notebook), du toggle et du
+  modèle — `reasoningEffortFor()` :
+  - toggle OFF (Chat et Notebook) : Small 4 / Medium 3.5 → `none`, Large 4 /
+    GLM 5.3 → `low` ;
+  - toggle ON, mode Chat : Small 4 / Medium 3.5 / GLM 5.3 → `high`,
+    Large 4 → `medium` ;
+  - toggle ON, mode Notebook : Small 4 / Medium 3.5 / Large 4 → `high`,
+    GLM 5.3 → `max`.
+- `max_tokens` passe à 8000 dès que le toggle « Réflexion » est ON (et plus
+  seulement pour `high`), car `medium` et `max` émettent aussi un chunk
+  thinking qui compte dans le budget de complétion.
+
+### Added
+
+- Deux icônes SVG par onglet du sélecteur de mode : Chat = `graphic_eq`
+  (barres de son) + `question_answer` (bulles de discussion) ; Notebook =
+  `show_chart` (courbe) + `computer` (écran) ; Transcription = `mic` (micro)
+  + `public` (globe terrestre). Icônes 14px en `currentColor`, alignées avec
+  le libellé dans le bouton.
+- Mode Notebook : aucune cellule détectée sur Kaggle. L'éditeur Kaggle
+  embarque les cellules avec des `data-testid="kernel-cell…"`, souvent dans
+  une iframe, que l'injection par défaut (frame principal uniquement) ne
+  voyait pas. L'extraction injecte désormais le script dans **tous les
+  frames** de l'onglet (`allFrames: true`) et retient le frame qui retourne
+  le plus de cellules ; les sélecteurs incluent les `data-testid` de
+  l'éditeur Kaggle (`kernel-cell`, `kernel-cell-output`) et un repli
+  générique fondé sur les éditeurs CodeMirror (`.cm-content` / `.CodeMirror`)
+  qui remonte au conteneur de cellule le plus proche.
+- Mode Notebook : détection des cellules rendue exhaustive et ordonnée.
+  Conteneurs explicites d'abord (`data-testid="kernel-cell"`, `[data-cell-id]`,
+  `.jp-Cell`, `.cell`, `.code_cell`/`.markdown_cell`, puis `data-testid` large
+  en excluant les sous-parties input/output/header/toolbar/action), complétés
+  par un conteneur par éditeur CodeMirror non déjà couvert (cellules dont le
+  wrapper n'a ni classe ni testid reconnaissable), le tout trié dans l'ordre
+  du document. Ainsi les cellules markdown affichées en aperçu, qui n'ont pas
+  d'éditeur actif dans le DOM, ne sont pas manquées.
+
 ---
 
 ## [1.8.0] - 2026-11-13 — Sécurité : manifeste au moindre privilège
