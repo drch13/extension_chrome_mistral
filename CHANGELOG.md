@@ -55,7 +55,8 @@ git et le bump de `manifest.json`.)*
     rejeté avec une erreur et `thinkingBudget` y est déprécié, 400), donc
     `LOW` est le plancher ; la trace de raisonnement est lue dans les parts
     `thought: true` du flux SSE.
-  - `manifest.json` : `host_permissions` += `https://generativelanguage.googleapis.com/*`.
+  - `manifest.json` : `host_permissions` += `https://generativelanguage.googleapis.com/*`
+    et `description` mise à jour pour mentionner Gemini 4 Hydrogen (Google AI Studio).
   - La transcription audio (Voxtral) reste sur la clé API Mistral.
 
 ### Changed
