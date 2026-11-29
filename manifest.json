@@ -3,7 +3,7 @@
   "name": "Web AI Assistant",
   "version": "1.9.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArYc9thl7tgL6gunMwR2E9A9J17lqPPKJ1jjs5ZBoAlMREytVCzF7EBtobgMQD0bOWR1G5BGjuwy20x4wvt734dImzoSgt7ZZT5mKyUiLOM5R+tMQMdq3gOBmWLzcl6jtm+vEl/hBZgjTMdOSyOklcs5yFJijsRy1BeNpJph96fevjcqPvfAffw/VUPulFZPBaQXyIa9EJLTv3m7X5KIea4RFu1LFgNJ8/GTsm6URRcwS55EiaSgynC8MkcZ4COJf86cv7pG2K4peoPkvocqi+qopDEkTGlBnvRl9+MnTcofeRDtkM1CPVbblIbfecdllIpr4rrWXdMTNHMGO3LSVWwIDAQAB",
-  "description": "Posez vos questions sur la page web que vous consultez, ou transcrivez l'audio d'une vidéo de l'onglet actif (avec diarisation), via les modèles hébergés par Mistral.",
+  "description": "Posez vos questions sur la page web que vous consultez, ou transcrivez l'audio d'une vidéo de l'onglet actif (avec diarisation), via les modèles hébergés par Mistral, ou Gemini 4 Hydrogen sur Google AI Studio.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -33,7 +33,8 @@
     "scripting"
   ],
   "host_permissions": [
-    "https://api.mistral.ai/*"
+    "https://api.mistral.ai/*",
+    "https://generativelanguage.googleapis.com/*"
   ],
   "optional_host_permissions": [
     "<all_urls>"

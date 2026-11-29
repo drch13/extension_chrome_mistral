@@ -3,6 +3,7 @@
 // The API key lives in chrome.storage.local (never hardcoded).
 
 const API_URL = "https://api.mistral.ai/v1/chat/completions";
+const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta";
 const STT_API_URL = "https://api.mistral.ai/v1/audio/transcriptions";
 const STT_MODEL = "voxtral-mini-latest";
 const MODEL_LABELS = {
@@ -10,11 +11,19 @@ const MODEL_LABELS = {
   "mistral-medium-latest": "Mistral Medium 3.5",
   "mistral-large-4-0": "Mistral Large 4",
   "zai-glm-5-3": "GLM 5.3",
+  "gemini-4-hydrogen": "Gemini 4 Hydrogen",
 };
+
+// Gemini models are served by the Google AI Studio (generativelanguage) API
+// and authenticated with their own API key, not the Mistral one.
+function isGeminiModel(model) {
+  return model === "gemini-4-hydrogen";
+}
 
 // Conversation history (kept in memory, scoped to the side-panel session).
 let history = []; // messages of the currently open conversation: [{role, content, reasoning?}]
-let apiKey = "";
+let apiKey = ""; // Mistral La Plateforme key
+let geminiApiKey = ""; // Google AI Studio key
 let currentModel = "mistral-small-latest";
 let reasoningEnabled = false; // selects the reasoning_effort value (see reasoningEffortFor)
 let inFlight = false;
@@ -71,6 +80,19 @@ const apiKeyInput = document.getElementById("apiKeyInput");
 const keyError = document.getElementById("keyError");
 const keySave = document.getElementById("keySave");
 const keyCancel = document.getElementById("keyCancel");
+
+const geminiKeyDialog = document.getElementById("geminiKeyDialog");
+const geminiKeyInput = document.getElementById("geminiKeyInput");
+const geminiKeyError = document.getElementById("geminiKeyError");
+const geminiKeySave = document.getElementById("geminiKeySave");
+const geminiKeyCancel = document.getElementById("geminiKeyCancel");
+
+// Settings dropdown menus (chat topbar + stt topbar).
+// sttSettingsBtn is declared further below, so resolve it by id here.
+const settingsBtns = [
+  { btn: settingsBtn, menu: document.getElementById("settingsMenu") },
+  { btn: document.getElementById("sttSettingsBtn"), menu: document.getElementById("sttSettingsMenu") },
+];
 
 const historyPanel = document.getElementById("historyPanel");
 const historyList = document.getElementById("historyList");
@@ -408,11 +430,12 @@ function setBusy(busy) {
 // ---- Storage ----
 async function loadSettings() {
   const data = await chrome.storage.local.get([
-    "mistralApiKey", "mistralModel", "mistralReasoning",
+    "mistralApiKey", "geminiApiKey", "mistralModel", "mistralReasoning",
     "mistralDiarize", "mistralSTTLang", "mistralMode",
     "mistralNotebookOutputs", "mistralNotebookScope",
   ]);
   apiKey = data.mistralApiKey || "";
+  geminiApiKey = data.geminiApiKey || "";
   currentModel = data.mistralModel || "mistral-small-latest";
   // A stored model id may no longer be offered (e.g. zai-glm-5-2 retired)
   // after an update; fall back to the default so requests never reference
@@ -442,6 +465,16 @@ async function saveApiKey(key) {
   await chrome.storage.local.set({ mistralApiKey: apiKey });
 }
 
+async function saveGeminiApiKey(key) {
+  geminiApiKey = key.trim();
+  await chrome.storage.local.set({ geminiApiKey });
+}
+
+// The key that authenticates requests for the currently selected model.
+function apiKeyForModel(model) {
+  return isGeminiModel(model) ? geminiApiKey : apiKey;
+}
+
 // reasoning_effort per model (docs.mistral.ai, checked 2026-11):
 // - mistral-small-latest / mistral-medium-latest: "none" (minimal thinking,
 //   thinking chunk omitted) and "high" (full thinking chunk).
@@ -454,7 +487,8 @@ function modelSupportsReasoning(model) {
   return model === "mistral-small-latest" ||
     model === "mistral-medium-latest" ||
     model === "mistral-large-4-0" ||
-    model === "zai-glm-5-3";
+    model === "zai-glm-5-3" ||
+    isGeminiModel(model);
 }
 
 // Effort sent to the API for a given model, toggle state and current mode.
@@ -478,6 +512,25 @@ function reasoningEffortFor(model, enabled) {
   }
   if (model === "mistral-large-4-0") return "medium";
   return "high";
+}
+
+// thinkingConfig sent to the Gemini API for a given model and toggle state.
+// Gemini 4 has NO "off" level (ai.google.dev/gemini-api/docs/thinking +
+// docs/generate-content/thinking): gemini-4-hydrogen supports only the
+// levels low / medium / high (default) / xhigh, `minimal` is rejected with
+// an error, and thinkingBudget is deprecated on Gemini 4 (sent alone it is
+// mapped with a warning, sent with thinkingLevel or as 0 it returns a 400).
+// Toggle OFF therefore maps to "LOW", the lowest supported level.
+// Toggle ON, Chat: "MEDIUM" (responsive interactive chat).
+// Toggle ON, Notebook: "XHIGH" (deepest reasoning for code work).
+// includeThoughts surfaces the reasoning trace in parts flagged `thought`.
+function thinkingConfigFor(model, enabled) {
+  if (!isGeminiModel(model)) return null;
+  if (!enabled) return { thinkingLevel: "LOW", includeThoughts: false };
+  return {
+    thinkingLevel: currentMode === "notebook" ? "XHIGH" : "MEDIUM",
+    includeThoughts: true,
+  };
 }
 
 function syncReasoningToggleAvailability() {
@@ -1085,7 +1138,7 @@ sttHistoryClear.addEventListener("click", async () => {
     await clearAllTranscriptions();
   }
 });
-sttSettingsBtn.addEventListener("click", () => openKeyDialog(true));
+// sttSettingsBtn is wired through the settings dropdown menu (settingsBtns).
 
 // ---- Conversation persistence ----
 function genId() {
@@ -1266,37 +1319,87 @@ historyClear.addEventListener("click", async () => {
   }
 });
 
-// ---- API key dialog ----
-function openKeyDialog(prefill = true) {
-  keyError.hidden = true;
-  keyError.textContent = "";
-  if (prefill) apiKeyInput.value = apiKey;
-  else apiKeyInput.value = "";
-  keyDialog.hidden = false;
-  apiKeyInput.focus();
+// ---- API key dialogs (Mistral / Gemini) ----
+const keyDialogs = {
+  mistral: {
+    dialog: keyDialog, input: apiKeyInput, error: keyError,
+    saveBtn: keySave, cancelBtn: keyCancel,
+    getKey: () => apiKey, save: saveApiKey,
+  },
+  gemini: {
+    dialog: geminiKeyDialog, input: geminiKeyInput, error: geminiKeyError,
+    saveBtn: geminiKeySave, cancelBtn: geminiKeyCancel,
+    getKey: () => geminiApiKey, save: saveGeminiApiKey,
+  },
+};
+
+function openKeyDialogFor(provider, prefill = true) {
+  const d = keyDialogs[provider];
+  d.error.hidden = true;
+  d.error.textContent = "";
+  d.input.value = prefill ? d.getKey() : "";
+  d.dialog.hidden = false;
+  d.input.focus();
 }
 
-function closeKeyDialog() {
-  keyDialog.hidden = true;
+function closeKeyDialogFor(provider) {
+  keyDialogs[provider].dialog.hidden = true;
 }
 
-keySave.addEventListener("click", async () => {
-  const val = apiKeyInput.value.trim();
-  if (val.length < 10) {
-    keyError.textContent = "La clé paraît trop courte. Vérifiez votre saisie.";
-    keyError.hidden = false;
-    return;
+// Kept for callers that mean the Mistral dialog specifically.
+function openKeyDialog(prefill = true) { openKeyDialogFor("mistral", prefill); }
+function closeKeyDialog() { closeKeyDialogFor("mistral"); }
+
+for (const [provider, d] of Object.entries(keyDialogs)) {
+  d.saveBtn.addEventListener("click", async () => {
+    const val = d.input.value.trim();
+    if (val.length < 10) {
+      d.error.textContent = "La clé paraît trop courte. Vérifiez votre saisie.";
+      d.error.hidden = false;
+      return;
+    }
+    await d.save(val);
+    closeKeyDialogFor(provider);
+    if (history.length === 0) {
+      addSystem("Clé enregistrée. Posez votre première question sur la page courante.");
+    }
+  });
+  d.cancelBtn.addEventListener("click", () => closeKeyDialogFor(provider));
+}
+
+// ---- Settings dropdown menus ----
+function closeAllSettingsMenus() {
+  for (const { btn, menu } of settingsBtns) {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
   }
-  await saveApiKey(val);
-  closeKeyDialog();
-  if (history.length === 0) {
-    addSystem("Clé enregistrée. Posez votre première question sur la page courante.");
-  }
+}
+
+for (const { btn, menu } of settingsBtns) {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const willOpen = menu.hidden;
+    closeAllSettingsMenus();
+    if (willOpen) {
+      menu.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+    }
+  });
+  menu.querySelectorAll(".settings-menu-item").forEach((item) => {
+    item.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeAllSettingsMenus();
+      openKeyDialogFor(item.dataset.provider, true);
+    });
+  });
+}
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".settings-wrap")) closeAllSettingsMenus();
 });
-
-keyCancel.addEventListener("click", closeKeyDialog);
-
-settingsBtn.addEventListener("click", () => openKeyDialog(true));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeAllSettingsMenus();
+});
 
 // ---- Page content extraction ----
 // Runs in the active tab's page via chrome.scripting. Returns up to ~64k chars
@@ -1977,6 +2080,186 @@ function buildMessages() {
   return msgs;
 }
 
+// Incremental parser for a chunked JSON body: either a single JSON object
+// ({...}) or a streamed JSON array of objects ([{...},{...},...]) — the shape
+// Gemini's streamGenerateContent actually returns (not SSE `data:` lines).
+// push(text) returns every top-level value completed so far; flush() parses
+// whatever remains at end of stream.
+function makeJsonStreamParser() {
+  let buf = "";
+  let scanned = 0;  // buf indices below this have already been processed
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  let start = -1;   // index where the current top-level value begins
+  let lastEnd = 0;  // index just past the last extracted value
+  let arrayMode = false;
+  function push(text) {
+    buf += text;
+    const out = [];
+    for (let i = scanned; i < buf.length; i++) {
+      const c = buf[i];
+      if (inString) {
+        if (escape) escape = false;
+        else if (c === "\\") escape = true;
+        else if (c === '"') inString = false;
+        continue;
+      }
+      if (c === '"') { inString = true; continue; }
+      if (c === "[") {
+        if (depth === 0) { arrayMode = true; depth = 1; lastEnd = i + 1; }
+        else depth++;
+      } else if (c === "{") {
+        if (depth === 0 || (arrayMode && depth === 1)) start = i;
+        depth++;
+      } else if (c === "}" || c === "]") {
+        depth--;
+        // In array mode an element closes when depth falls back to 1 (the
+        // array itself sits at depth 1); a single top-level object closes
+        // at depth 0.
+        if (depth === (arrayMode ? 1 : 0) && start >= 0) {
+          const raw = buf.slice(start, i + 1);
+          try { out.push(JSON.parse(raw)); } catch (_) {}
+          start = -1;
+          lastEnd = i + 1;
+        }
+        if (depth < 0) depth = 0;
+      }
+    }
+    scanned = buf.length;
+    // Drop the consumed prefix: from `start` while a value is still being
+    // received, otherwise from `lastEnd` (just past the last extracted value).
+    const cut = start >= 0 ? start : lastEnd;
+    buf = buf.slice(cut);
+    scanned -= cut;
+    if (start >= 0) start -= cut;
+    lastEnd -= cut;
+    return out;
+  }
+  push.flush = () => {
+    const t = buf.trim();
+    buf = "";
+    if (!t || (t[0] !== "{" && t[0] !== "[")) return [];
+    try {
+      const v = JSON.parse(t);
+      return Array.isArray(v) ? v : [v];
+    } catch (_) {
+      return [];
+    }
+  };
+  return push;
+}
+
+// Reads a streaming response and calls onJson for each JSON value received.
+// Two shapes are supported, detected from the first bytes: SSE lines
+// (`data: {...}` — Mistral) and chunked JSON (single object or array of
+// objects — Gemini streamGenerateContent).
+async function readSseStream(res, onJson) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let mode = null; // "sse" | "json"
+  let preBuf = "";
+  let lineBuf = "";
+  const jsonPush = makeJsonStreamParser();
+  while (true) {
+    const { value, done } = await reader.read();
+    let text = decoder.decode(value, { stream: true });
+    if (mode === null) {
+      preBuf += text;
+      const t = preBuf.trimStart();
+      if (!t) {
+        if (done) break;
+        continue;
+      }
+      mode = t.startsWith("data:") ? "sse" : "json";
+      text = preBuf;
+      preBuf = "";
+    }
+    if (mode === "sse") {
+      lineBuf += text;
+      const lines = lineBuf.split("\n");
+      lineBuf = lines.pop();
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === "[DONE]") continue;
+        try {
+          onJson(JSON.parse(payload));
+        } catch (_) {
+          // ignore partial json
+        }
+      }
+    } else {
+      for (const item of jsonPush(text)) onJson(item);
+    }
+    if (done) break;
+  }
+  if (mode === "sse") {
+    const trimmed = lineBuf.trim();
+    if (trimmed.startsWith("data:")) {
+      const payload = trimmed.slice(5).trim();
+      if (payload && payload !== "[DONE]") {
+        try { onJson(JSON.parse(payload)); } catch (_) {}
+      }
+    }
+  } else if (mode === "json") {
+    const tail = decoder.decode();
+    for (const item of jsonPush(tail)) onJson(item);
+    for (const item of jsonPush.flush()) onJson(item);
+  }
+}
+
+// Creates the assistant bubble plus the append helpers shared by the Mistral
+// and Gemini streaming parsers (reasoning block + answer block).
+function makeStreamSink() {
+  const { thinkingEl, thinkingContent, answerEl } = addAssistantBubble();
+  answerEl.innerHTML = '<span class="typing"><span></span><span></span><span></span></span>';
+  let full = "";
+  let thinking = "";
+  let inThinking = false;
+
+  // End the reasoning phase: reveal the block (if any trace was produced).
+  function endThinking() {
+    if (!inThinking) return;
+    inThinking = false;
+    if (thinking) {
+      thinkingEl.hidden = false;
+      thinkingContent.textContent = thinking;
+    }
+  }
+
+  function appendAnswer(text) {
+    if (!text) return;
+    if (!full) answerEl.innerHTML = "";
+    full += text;
+    answerEl.innerHTML = renderMarkdown(full);
+    chatEl.scrollTop = chatEl.scrollHeight;
+  }
+
+  function appendThinking(text) {
+    if (!text) return;
+    if (!inThinking) {
+      inThinking = true;
+      thinkingEl.hidden = false;
+    }
+    thinking += text;
+    thinkingContent.textContent = thinking;
+    chatEl.scrollTop = chatEl.scrollHeight;
+  }
+
+  return {
+    endThinking,
+    appendAnswer,
+    appendThinking,
+    finish() {
+      endThinking();
+      if (!full) answerEl.textContent = "(réponse vide)";
+      return { answer: full, reasoning: thinking };
+    },
+  };
+}
+
 async function streamMistral(question) {
   const effort = reasoningEffortFor(currentModel, reasoningEnabled);
   // Any ON effort (high/medium/max) may emit a thinking chunk that counts
@@ -2020,95 +2303,127 @@ async function streamMistral(question) {
     return null;
   }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder("utf-8");
-  let buffer = "";
-  let full = "";
-  let thinking = "";
-  let inThinking = false;
+  const sink = makeStreamSink();
 
-  // Build the bubble: a (hidden until used) reasoning block + an answer block.
-  const { thinkingEl, thinkingContent, answerEl } = addAssistantBubble();
-  answerEl.innerHTML = '<span class="typing"><span></span><span></span><span></span></span>';
+  await readSseStream(res, (json) => {
+    const delta = json.choices?.[0]?.delta;
 
-  // End the reasoning phase: reveal the block (if any trace was produced).
-  function endThinking() {
-    if (!inThinking) return;
-    inThinking = false;
-    if (thinking) {
-      thinkingEl.hidden = false;
-      thinkingContent.textContent = thinking;
-    }
-  }
-
-  function appendAnswer(text) {
-    if (!text) return;
-    if (!full) answerEl.innerHTML = "";
-    full += text;
-    answerEl.innerHTML = renderMarkdown(full);
-    chatEl.scrollTop = chatEl.scrollHeight;
-  }
-
-  function appendThinking(text) {
-    if (!text) return;
-    if (!inThinking) {
-      inThinking = true;
-      thinkingEl.hidden = false;
-    }
-    thinking += text;
-    thinkingContent.textContent = thinking;
-    chatEl.scrollTop = chatEl.scrollHeight;
-  }
-
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop();
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith("data:")) continue;
-      const payload = trimmed.slice(5).trim();
-      if (payload === "[DONE]") continue;
-      try {
-        const json = JSON.parse(payload);
-        const delta = json.choices?.[0]?.delta;
-
-        // Typed reasoning chunks (reasoning_effort models, incl. GLM 5.3):
-        // delta.content is either a string (answer phase) or a list of typed
-        // chunks (ThinkChunk / TextChunk).
-        const content = delta?.content;
-        if (typeof content === "string") {
-          endThinking();
-          appendAnswer(content);
-        } else if (Array.isArray(content)) {
-          for (const chunk of content) {
-            if (!chunk || typeof chunk !== "object") continue;
-            if (chunk.type === "thinking" && Array.isArray(chunk.thinking)) {
-              for (const inner of chunk.thinking) {
-                if (inner && inner.type === "text" && inner.text) appendThinking(inner.text);
-              }
-            } else if (chunk.type === "text" && chunk.text) {
-              endThinking();
-              appendAnswer(chunk.text);
-            }
+    // Typed reasoning chunks (reasoning_effort models, incl. GLM 5.3):
+    // delta.content is either a string (answer phase) or a list of typed
+    // chunks (ThinkChunk / TextChunk).
+    const content = delta?.content;
+    if (typeof content === "string") {
+      sink.endThinking();
+      sink.appendAnswer(content);
+    } else if (Array.isArray(content)) {
+      for (const chunk of content) {
+        if (!chunk || typeof chunk !== "object") continue;
+        if (chunk.type === "thinking" && Array.isArray(chunk.thinking)) {
+          for (const inner of chunk.thinking) {
+            if (inner && inner.type === "text" && inner.text) sink.appendThinking(inner.text);
           }
+        } else if (chunk.type === "text" && chunk.text) {
+          sink.endThinking();
+          sink.appendAnswer(chunk.text);
         }
-
-        // Legacy fallback: some models expose the trace as reasoning_content.
-        if (delta?.reasoning_content) {
-          appendThinking(delta.reasoning_content);
-        }
-      } catch (_) {
-        // ignore partial json
       }
     }
+
+    // Legacy fallback: some models expose the trace as reasoning_content.
+    if (delta?.reasoning_content) {
+      sink.appendThinking(delta.reasoning_content);
+    }
+  });
+  return sink.finish();
+}
+
+// ---- Gemini (Google AI Studio) call, streamed ----
+// REST endpoint: POST /v1beta/models/{model}:streamGenerateContent?key=<geminiApiKey>
+// Body: { systemInstruction: {parts:[{text}]},
+//         contents: [{role: "user"|"model", parts: [{text}]}],
+//         generationConfig: { temperature, maxOutputTokens, thinkingConfig } }
+// The API key travels as the `key` query parameter (AI Studio convention).
+// Streamed chunks: candidates[0].content.parts[] — parts flagged thought:true
+// carry the reasoning trace, the others the answer.
+async function streamGemini(question) {
+  const url =
+    `${GEMINI_API_BASE}/models/${currentModel}:streamGenerateContent` +
+    `?key=${encodeURIComponent(geminiApiKey)}`;
+  const msgs = buildMessages();
+  const systemMsg = msgs.find((m) => m.role === "system");
+  // Gemini roles are "user"/"model" and must alternate; the history built by
+  // send() already alternates user/assistant, mapped here to user/model.
+  const contents = msgs
+    .filter((m) => m.role !== "system")
+    .map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.content }],
+    }));
+  const generationConfig = {
+    temperature: 0.3,
+    // Thought tokens count toward the output budget: give headroom when the
+    // reasoning toggle is on.
+    maxOutputTokens: reasoningEnabled ? 8000 : 3000,
+  };
+  const thinkingConfig = thinkingConfigFor(currentModel, reasoningEnabled);
+  if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
+  const body = { contents, generationConfig };
+  if (systemMsg) body.systemInstruction = { parts: [{ text: systemMsg.content }] };
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      const err = await res.json();
+      if (err && err.error && err.error.message) detail = err.error.message;
+    } catch (_) {}
+    if (res.status === 401 || res.status === 403) {
+      addError("Clé API Gemini invalide ou expirée. Menu Paramètres → « Clé API Gemini Google » pour la mettre à jour.");
+      openKeyDialogFor("gemini", true);
+    } else {
+      addError(`Erreur Gemini (${detail}). Réessayez.`);
+    }
+    return null;
   }
 
-  endThinking();
-  if (!full) answerEl.textContent = "(réponse vide)";
-  return { answer: full, reasoning: thinking };
+  const sink = makeStreamSink();
+  await readSseStream(res, (json) => {
+    if (json.error) {
+      // Some errors arrive as a 200 chunk carrying an `error` object.
+      addError(`Erreur Gemini (${json.error.message || json.error.code || "inconnue"}). Réessayez.`);
+      return;
+    }
+    const cand = json.candidates?.[0];
+    const parts = cand?.content?.parts;
+    if (Array.isArray(parts)) {
+      for (const part of parts) {
+        if (!part) continue;
+        if (typeof part.text === "string" && part.text) {
+          if (part.thought) sink.appendThinking(part.text);
+          else {
+            sink.endThinking();
+            sink.appendAnswer(part.text);
+          }
+        } else if (typeof part.thoughtSummary === "string" && part.thoughtSummary) {
+          sink.appendThinking(part.thoughtSummary);
+        }
+      }
+    }
+    // Legacy fallback: plain text directly on the candidate.
+    if (typeof cand?.text === "string" && cand.text) {
+      sink.endThinking();
+      sink.appendAnswer(cand.text);
+    }
+  });
+  return sink.finish();
 }
 
 // ---- Send ----
@@ -2117,8 +2432,9 @@ async function send() {
   const question = promptInput.value.trim();
   if (!question) return;
 
-  if (!apiKey) {
-    openKeyDialog(false);
+  // Each provider has its own key: Gemini models need the AI Studio key.
+  if (!apiKeyForModel(currentModel)) {
+    openKeyDialogFor(isGeminiModel(currentModel) ? "gemini" : "mistral", false);
     return;
   }
 
@@ -2151,7 +2467,9 @@ async function send() {
     if (!selectionFresh && currentSelection) {
       addSystem("Sélection non vérifiable sur la page (onglet inaccessible) : l'extrait joint à la question peut ne plus correspondre à la sélection actuelle.");
     }
-    const result = await streamMistral(question);
+    const result = isGeminiModel(currentModel)
+      ? await streamGemini(question)
+      : await streamMistral(question);
     if (result && result.answer) {
       history.push({
         role: "assistant",
@@ -2193,8 +2511,8 @@ promptInput.addEventListener("input", () => {
   // Start on a fresh conversation by default (previous context may be stale).
   currentConvId = null;
   history = [];
-  if (!apiKey) {
-    addSystem("Bienvenue dans Web AI Assistant. Ajoutez votre clé API Mistral pour commencer.");
+  if (!apiKey && !geminiApiKey) {
+    addSystem("Bienvenue dans Web AI Assistant. Ajoutez votre clé API (Mistral ou Gemini) via le menu Paramètres pour commencer.");
     openKeyDialog(false);
   } else {
     addSystem("Nouvelle conversation. Posez une question sur la page courante.");

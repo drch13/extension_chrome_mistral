@@ -38,6 +38,27 @@ git et le bump de `manifest.json`.)*
   `Local Extension Settings`) et ré-accord des permissions d'hôtes, stockées
   par ID — la boîte de dialogue native les redemande à l'envoi.
 
+- Support de **Gemini 4 Hydrogen** (Google AI Studio) en modes Chat et
+  Notebook : le sélecteur de modèles propose 5 entrées ; quand
+  `gemini-4-hydrogen` est sélectionné, les requêtes partent vers
+  `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent`
+  avec la clé API Gemini (paramètre `key`), et non vers l'API Mistral.
+  - Menu « Paramètres » devenu déroulant, avec deux entrées : « Clé API
+    Mistral » et « Clé API Gemini Google » (boîte de saisie dédiée, lien
+    https://aistudio.google.com/app/api-keys ; la clé est stockée dans
+    `chrome.storage.local` sous `geminiApiKey` et n'est envoyée que vers
+    l'API Gemini).
+  - Toggle « Réflexion » pour Gemini 4 Hydrogen, d'après
+    ai.google.dev/gemini-api/docs/thinking et docs/generate-content/thinking :
+    `thinkingLevel` `MEDIUM` en Chat, `XHIGH` en Notebook, `LOW` quand le
+    toggle est off — Gemini 4 n'a pas de niveau « off » (`minimal` est
+    rejeté avec une erreur et `thinkingBudget` y est déprécié, 400), donc
+    `LOW` est le plancher ; la trace de raisonnement est lue dans les parts
+    `thought: true` du flux SSE.
+  - `manifest.json` : `host_permissions` += `https://generativelanguage.googleapis.com/*`
+    et `description` mise à jour pour mentionner Gemini 4 Hydrogen (Google AI Studio).
+  - La transcription audio (Voxtral) reste sur la clé API Mistral.
+
 ### Changed
 
 - Boîte de dialogue « Clé API Mistral » (paramètres) : le long texte
@@ -62,6 +83,11 @@ git et le bump de `manifest.json`.)*
     (`https://<site>/*`) ; si elle est masquée (aucun accès du tout), c'est le
     motif `<all_urls>` des `optional_host_permissions` qui est demandé, une
     seule fois pour tous les sites.
+- Flux Gemini : `streamGenerateContent` renvoie un **tableau JSON chunké**
+  (`[{...},{...},…]`), pas des lignes SSE `data:` — d'où des « (réponse vide) ».
+  Le lecteur de flux est désormais hybride (SSE `data:` ou JSON streamé) et
+  parse les chunks au fur et à mesure, avec un fallback sur un document JSON
+  unique. Les parts `thought: true` alimentent le bloc de réflexion.
 
 ---
 
