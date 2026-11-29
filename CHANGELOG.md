@@ -83,6 +83,11 @@ git et le bump de `manifest.json`.)*
     (`https://<site>/*`) ; si elle est masquée (aucun accès du tout), c'est le
     motif `<all_urls>` des `optional_host_permissions` qui est demandé, une
     seule fois pour tous les sites.
+- Flux Gemini : `streamGenerateContent` renvoie un **tableau JSON chunké**
+  (`[{...},{...},…]`), pas des lignes SSE `data:` — d'où des « (réponse vide) ».
+  Le lecteur de flux est désormais hybride (SSE `data:` ou JSON streamé) et
+  parse les chunks au fur et à mesure, avec un fallback sur un document JSON
+  unique. Les parts `thought: true` alimentent le bloc de réflexion.
 
 ---
 

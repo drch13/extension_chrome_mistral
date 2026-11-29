@@ -2080,42 +2080,133 @@ function buildMessages() {
   return msgs;
 }
 
-// Reads a text/event-stream response, calling onJson for each parsed `data:` payload.
-// Fallback: if the body turned out to be a single JSON document (not SSE),
-// parse it once at the end.
+// Incremental parser for a chunked JSON body: either a single JSON object
+// ({...}) or a streamed JSON array of objects ([{...},{...},...]) — the shape
+// Gemini's streamGenerateContent actually returns (not SSE `data:` lines).
+// push(text) returns every top-level value completed so far; flush() parses
+// whatever remains at end of stream.
+function makeJsonStreamParser() {
+  let buf = "";
+  let scanned = 0;  // buf indices below this have already been processed
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  let start = -1;   // index where the current top-level value begins
+  let lastEnd = 0;  // index just past the last extracted value
+  let arrayMode = false;
+  function push(text) {
+    buf += text;
+    const out = [];
+    for (let i = scanned; i < buf.length; i++) {
+      const c = buf[i];
+      if (inString) {
+        if (escape) escape = false;
+        else if (c === "\\") escape = true;
+        else if (c === '"') inString = false;
+        continue;
+      }
+      if (c === '"') { inString = true; continue; }
+      if (c === "[") {
+        if (depth === 0) { arrayMode = true; depth = 1; lastEnd = i + 1; }
+        else depth++;
+      } else if (c === "{") {
+        if (depth === 0 || (arrayMode && depth === 1)) start = i;
+        depth++;
+      } else if (c === "}" || c === "]") {
+        depth--;
+        // In array mode an element closes when depth falls back to 1 (the
+        // array itself sits at depth 1); a single top-level object closes
+        // at depth 0.
+        if (depth === (arrayMode ? 1 : 0) && start >= 0) {
+          const raw = buf.slice(start, i + 1);
+          try { out.push(JSON.parse(raw)); } catch (_) {}
+          start = -1;
+          lastEnd = i + 1;
+        }
+        if (depth < 0) depth = 0;
+      }
+    }
+    scanned = buf.length;
+    // Drop the consumed prefix: from `start` while a value is still being
+    // received, otherwise from `lastEnd` (just past the last extracted value).
+    const cut = start >= 0 ? start : lastEnd;
+    buf = buf.slice(cut);
+    scanned -= cut;
+    if (start >= 0) start -= cut;
+    lastEnd -= cut;
+    return out;
+  }
+  push.flush = () => {
+    const t = buf.trim();
+    buf = "";
+    if (!t || (t[0] !== "{" && t[0] !== "[")) return [];
+    try {
+      const v = JSON.parse(t);
+      return Array.isArray(v) ? v : [v];
+    } catch (_) {
+      return [];
+    }
+  };
+  return push;
+}
+
+// Reads a streaming response and calls onJson for each JSON value received.
+// Two shapes are supported, detected from the first bytes: SSE lines
+// (`data: {...}` — Mistral) and chunked JSON (single object or array of
+// objects — Gemini streamGenerateContent).
 async function readSseStream(res, onJson) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder("utf-8");
-  let buffer = "";
-  let gotAny = false;
+  let mode = null; // "sse" | "json"
+  let preBuf = "";
+  let lineBuf = "";
+  const jsonPush = makeJsonStreamParser();
   while (true) {
     const { value, done } = await reader.read();
+    let text = decoder.decode(value, { stream: true });
+    if (mode === null) {
+      preBuf += text;
+      const t = preBuf.trimStart();
+      if (!t) {
+        if (done) break;
+        continue;
+      }
+      mode = t.startsWith("data:") ? "sse" : "json";
+      text = preBuf;
+      preBuf = "";
+    }
+    if (mode === "sse") {
+      lineBuf += text;
+      const lines = lineBuf.split("\n");
+      lineBuf = lines.pop();
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === "[DONE]") continue;
+        try {
+          onJson(JSON.parse(payload));
+        } catch (_) {
+          // ignore partial json
+        }
+      }
+    } else {
+      for (const item of jsonPush(text)) onJson(item);
+    }
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop();
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith("data:")) continue;
-      const payload = trimmed.slice(5).trim();
-      if (payload === "[DONE]") continue;
-      try {
-        gotAny = true;
-        onJson(JSON.parse(payload));
-      } catch (_) {
-        // ignore partial json
-      }
-    }
   }
-  if (!gotAny) {
-    const rest = (buffer + decoder.decode()).trim();
-    if (rest) {
-      try {
-        onJson(JSON.parse(rest));
-      } catch (_) {
-        // not JSON either
+  if (mode === "sse") {
+    const trimmed = lineBuf.trim();
+    if (trimmed.startsWith("data:")) {
+      const payload = trimmed.slice(5).trim();
+      if (payload && payload !== "[DONE]") {
+        try { onJson(JSON.parse(payload)); } catch (_) {}
       }
     }
+  } else if (mode === "json") {
+    const tail = decoder.decode();
+    for (const item of jsonPush(tail)) onJson(item);
+    for (const item of jsonPush.flush()) onJson(item);
   }
 }
 
