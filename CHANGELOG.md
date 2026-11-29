@@ -28,6 +28,16 @@ ici, sans numéro ni date. La publication d'une version renomme cette section
 en `[X.Y.Z] - AAAA-MM-JJ` via un commit de release, qui porte aussi le tag
 git et le bump de `manifest.json`.)*
 
+### Added
+
+- `manifest.json` : champ `"key"` fixé (clé publique RSA 2048, base64 DER) →
+  l'ID de l'extension est désormais dérivé de cette clé
+  (`hjdjajndmbkjiephpigdkcdcglgbiaoc`) et ne change plus quand le dossier est
+  déplacé ou l'extension rechargée. Conséquences gérées : migration du
+  stockage `chrome.storage.local` vers le nouvel ID (copie du dossier LevelDB
+  `Local Extension Settings`) et ré-accord des permissions d'hôtes, stockées
+  par ID — la boîte de dialogue native les redemande à l'envoi.
+
 ### Fixed
 
 - Extraction de la page / du notebook de l'onglet actif : quand aucune origine
