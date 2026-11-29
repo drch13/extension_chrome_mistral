@@ -2395,20 +2395,12 @@ async function streamGemini(question) {
   }
 
   const sink = makeStreamSink();
-  let lastChunk = null;
-  let sawChunk = false;
   await readSseStream(res, (json) => {
     if (json.error) {
       // Some errors arrive as a 200 chunk carrying an `error` object.
-      console.error("[Gemini] erreur dans le flux SSE:", json.error);
       addError(`Erreur Gemini (${json.error.message || json.error.code || "inconnue"}). Réessayez.`);
       return;
     }
-    if (!sawChunk) {
-      sawChunk = true;
-      console.log("[Gemini] premier chunk:", JSON.stringify(json).slice(0, 800));
-    }
-    lastChunk = json;
     const cand = json.candidates?.[0];
     const parts = cand?.content?.parts;
     if (Array.isArray(parts)) {
@@ -2431,11 +2423,7 @@ async function streamGemini(question) {
       sink.appendAnswer(cand.text);
     }
   });
-  const result = sink.finish();
-  if (!result.answer) {
-    console.warn("[Gemini] réponse vide. Dernier chunk reçu:", JSON.stringify(lastChunk).slice(0, 1500));
-  }
-  return result;
+  return sink.finish();
 }
 
 // ---- Send ----
