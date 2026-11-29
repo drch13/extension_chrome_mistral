@@ -2081,10 +2081,13 @@ function buildMessages() {
 }
 
 // Reads a text/event-stream response, calling onJson for each parsed `data:` payload.
+// Fallback: if the body turned out to be a single JSON document (not SSE),
+// parse it once at the end.
 async function readSseStream(res, onJson) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
+  let gotAny = false;
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -2097,9 +2100,20 @@ async function readSseStream(res, onJson) {
       const payload = trimmed.slice(5).trim();
       if (payload === "[DONE]") continue;
       try {
+        gotAny = true;
         onJson(JSON.parse(payload));
       } catch (_) {
         // ignore partial json
+      }
+    }
+  }
+  if (!gotAny) {
+    const rest = (buffer + decoder.decode()).trim();
+    if (rest) {
+      try {
+        onJson(JSON.parse(rest));
+      } catch (_) {
+        // not JSON either
       }
     }
   }
@@ -2290,19 +2304,47 @@ async function streamGemini(question) {
   }
 
   const sink = makeStreamSink();
+  let lastChunk = null;
+  let sawChunk = false;
   await readSseStream(res, (json) => {
-    const parts = json.candidates?.[0]?.content?.parts;
-    if (!Array.isArray(parts)) return;
-    for (const part of parts) {
-      if (!part || typeof part.text !== "string") continue;
-      if (part.thought) sink.appendThinking(part.text);
-      else {
-        sink.endThinking();
-        sink.appendAnswer(part.text);
+    if (json.error) {
+      // Some errors arrive as a 200 chunk carrying an `error` object.
+      console.error("[Gemini] erreur dans le flux SSE:", json.error);
+      addError(`Erreur Gemini (${json.error.message || json.error.code || "inconnue"}). Réessayez.`);
+      return;
+    }
+    if (!sawChunk) {
+      sawChunk = true;
+      console.log("[Gemini] premier chunk:", JSON.stringify(json).slice(0, 800));
+    }
+    lastChunk = json;
+    const cand = json.candidates?.[0];
+    const parts = cand?.content?.parts;
+    if (Array.isArray(parts)) {
+      for (const part of parts) {
+        if (!part) continue;
+        if (typeof part.text === "string" && part.text) {
+          if (part.thought) sink.appendThinking(part.text);
+          else {
+            sink.endThinking();
+            sink.appendAnswer(part.text);
+          }
+        } else if (typeof part.thoughtSummary === "string" && part.thoughtSummary) {
+          sink.appendThinking(part.thoughtSummary);
+        }
       }
     }
+    // Legacy fallback: plain text directly on the candidate.
+    if (typeof cand?.text === "string" && cand.text) {
+      sink.endThinking();
+      sink.appendAnswer(cand.text);
+    }
   });
-  return sink.finish();
+  const result = sink.finish();
+  if (!result.answer) {
+    console.warn("[Gemini] réponse vide. Dernier chunk reçu:", JSON.stringify(lastChunk).slice(0, 1500));
+  }
+  return result;
 }
 
 // ---- Send ----
