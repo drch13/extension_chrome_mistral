@@ -38,6 +38,14 @@ git et le bump de `manifest.json`.)*
   `Local Extension Settings`) et ré-accord des permissions d'hôtes, stockées
   par ID — la boîte de dialogue native les redemande à l'envoi.
 
+### Changed
+
+- Boîte de dialogue « Clé API Mistral » (paramètres) : le long texte
+  explicatif sur la clé API Vibe (`chat.mistral.ai/code/extensions`) est
+  supprimé et remplacé par un lien direct vers la console de génération de
+  clés API, `https://admin.mistral.ai/organization/api-keys`, placé entre
+  l'invite de saisie et la note de stockage local.
+
 ### Fixed
 
 - Extraction de la page / du notebook de l'onglet actif : quand aucune origine
