@@ -49,10 +49,12 @@ git et le bump de `manifest.json`.)*
     `chrome.storage.local` sous `geminiApiKey` et n'est envoyée que vers
     l'API Gemini).
   - Toggle « Réflexion » pour Gemini 4 Hydrogen, d'après
-    ai.google.dev/gemini-api/docs/thinking (niveaux supportés :
-    low/medium/high/xhigh) : `thinkingLevel` `MEDIUM` en Chat, `XHIGH` en
-    Notebook, `thinkingBudget: 0` quand le toggle est off ; la trace de
-    raisonnement est lue dans les parts `thought: true` du flux SSE.
+    ai.google.dev/gemini-api/docs/thinking et docs/generate-content/thinking :
+    `thinkingLevel` `MEDIUM` en Chat, `XHIGH` en Notebook, `LOW` quand le
+    toggle est off — Gemini 4 n'a pas de niveau « off » (`minimal` est
+    rejeté avec une erreur et `thinkingBudget` y est déprécié, 400), donc
+    `LOW` est le plancher ; la trace de raisonnement est lue dans les parts
+    `thought: true` du flux SSE.
   - `manifest.json` : `host_permissions` += `https://generativelanguage.googleapis.com/*`.
   - La transcription audio (Voxtral) reste sur la clé API Mistral.
 

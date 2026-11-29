@@ -514,16 +514,19 @@ function reasoningEffortFor(model, enabled) {
   return "high";
 }
 
-// thinkingConfig sent to the Gemini API for a given model and toggle state
-// (ai.google.dev/gemini-api/docs/thinking): gemini-4-hydrogen supports the
-// thinking levels low / medium / high (default) / xhigh.
-// Toggle OFF: thinking fully disabled (thinkingBudget 0).
+// thinkingConfig sent to the Gemini API for a given model and toggle state.
+// Gemini 4 has NO "off" level (ai.google.dev/gemini-api/docs/thinking +
+// docs/generate-content/thinking): gemini-4-hydrogen supports only the
+// levels low / medium / high (default) / xhigh, `minimal` is rejected with
+// an error, and thinkingBudget is deprecated on Gemini 4 (sent alone it is
+// mapped with a warning, sent with thinkingLevel or as 0 it returns a 400).
+// Toggle OFF therefore maps to "LOW", the lowest supported level.
 // Toggle ON, Chat: "MEDIUM" (responsive interactive chat).
 // Toggle ON, Notebook: "XHIGH" (deepest reasoning for code work).
 // includeThoughts surfaces the reasoning trace in parts flagged `thought`.
 function thinkingConfigFor(model, enabled) {
   if (!isGeminiModel(model)) return null;
-  if (!enabled) return { thinkingBudget: 0, includeThoughts: false };
+  if (!enabled) return { thinkingLevel: "LOW", includeThoughts: false };
   return {
     thinkingLevel: currentMode === "notebook" ? "XHIGH" : "MEDIUM",
     includeThoughts: true,
