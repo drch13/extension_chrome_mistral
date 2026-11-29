@@ -33,7 +33,8 @@
     "scripting"
   ],
   "host_permissions": [
-    "https://api.mistral.ai/*"
+    "https://api.mistral.ai/*",
+    "https://generativelanguage.googleapis.com/*"
   ],
   "optional_host_permissions": [
     "<all_urls>"

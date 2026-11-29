@@ -38,6 +38,24 @@ git et le bump de `manifest.json`.)*
   `Local Extension Settings`) et ré-accord des permissions d'hôtes, stockées
   par ID — la boîte de dialogue native les redemande à l'envoi.
 
+- Support de **Gemini 4 Hydrogen** (Google AI Studio) en modes Chat et
+  Notebook : le sélecteur de modèles propose 5 entrées ; quand
+  `gemini-4-hydrogen` est sélectionné, les requêtes partent vers
+  `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent`
+  avec la clé API Gemini (paramètre `key`), et non vers l'API Mistral.
+  - Menu « Paramètres » devenu déroulant, avec deux entrées : « Clé API
+    Mistral » et « Clé API Gemini Google » (boîte de saisie dédiée, lien
+    https://aistudio.google.com/app/api-keys ; la clé est stockée dans
+    `chrome.storage.local` sous `geminiApiKey` et n'est envoyée que vers
+    l'API Gemini).
+  - Toggle « Réflexion » pour Gemini 4 Hydrogen, d'après
+    ai.google.dev/gemini-api/docs/thinking (niveaux supportés :
+    low/medium/high/xhigh) : `thinkingLevel` `MEDIUM` en Chat, `XHIGH` en
+    Notebook, `thinkingBudget: 0` quand le toggle est off ; la trace de
+    raisonnement est lue dans les parts `thought: true` du flux SSE.
+  - `manifest.json` : `host_permissions` += `https://generativelanguage.googleapis.com/*`.
+  - La transcription audio (Voxtral) reste sur la clé API Mistral.
+
 ### Changed
 
 - Boîte de dialogue « Clé API Mistral » (paramètres) : le long texte
