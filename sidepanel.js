@@ -1443,6 +1443,30 @@ async function fetchPdfTextViaExtension(url) {
   return await parsePdfText(data);
 }
 
+// Ask the optional host permission needed to inject into the active tab.
+// Must be called from a user gesture (send()): when the tab's URL is visible
+// (activeTab grant or an existing origin grant) only that origin is requested;
+// when the URL is hidden (no access at all yet) the whole <all_urls> pattern
+// declared in optional_host_permissions is requested instead.
+// chrome.permissions.request shows Chrome's native dialog warning that the
+// extension will read and modify the site's data. Returns true when granted.
+async function ensurePageAccess(tab) {
+  let pattern = "<all_urls>";
+  try {
+    const origin = new URL(tab.url || "").origin;
+    if (origin.startsWith("http")) pattern = origin + "/*";
+  } catch (_) {
+    // URL not visible: keep the <all_urls> fallback.
+  }
+  try {
+    if (await chrome.permissions.contains({ origins: [pattern] })) return true;
+    return await chrome.permissions.request({ origins: [pattern] });
+  } catch (err) {
+    console.warn("permissions.request failed:", err.message);
+    return false;
+  }
+}
+
 async function fetchPageContent() {
   const tab = await getActiveTab();
   if (!tab || !tab.id) return null;
@@ -1491,7 +1515,17 @@ async function fetchPageContent() {
     }
     return result;
   } catch (err) {
-    console.warn("extract failed:", err);
+    // No access to this origin yet (no activeTab, host permission not granted):
+    // ask at runtime — Chrome's native dialog warns the user — then retry once.
+    if (await ensurePageAccess(tab)) {
+      try {
+        return await run();
+      } catch (err2) {
+        console.warn("extract failed after permission grant:", err2);
+      }
+    } else {
+      console.warn("extract failed:", err);
+    }
     return { url: tab.url, title: tab.title, text: "" };
   }
 }
@@ -1732,18 +1766,16 @@ async function fetchNotebookContent() {
   if (/^(chrome|edge|about|chrome-extension):/i.test(tab.url || "")) {
     return { url: tab.url, title: tab.title, text: "", notebook: null };
   }
-  try {
-    // Notebook editors (Kaggle in particular) may embed the cells in an
-    // iframe, so inject into every frame of the tab and keep the frame that
-    // returned the most cells.
-    const results = await chrome.scripting.executeScript({
+  // Notebook editors (Kaggle in particular) may embed the cells in an
+  // iframe, so inject into every frame of the tab and keep the frame that
+  // returned the most cells.
+  async function extractFrames() {
+    return await chrome.scripting.executeScript({
       target: { tabId: tab.id, allFrames: true },
       func: extractNotebook,
     });
-    console.log("[notebook] frames:", (results || []).map((r) => ({
-      frameId: r.frameId,
-      cells: r.result && Array.isArray(r.result.cells) ? r.result.cells.length : 0,
-    })));
+  }
+  const pickBest = (results) => {
     let best = null;
     for (const r of results || []) {
       const res = r && r.result;
@@ -1751,10 +1783,29 @@ async function fetchNotebookContent() {
         best = res;
       }
     }
-    notebookState = best;
+    return best;
+  };
+  try {
+    const results = await extractFrames();
+    console.log("[notebook] frames:", (results || []).map((r) => ({
+      frameId: r.frameId,
+      cells: r.result && Array.isArray(r.result.cells) ? r.result.cells.length : 0,
+    })));
+    notebookState = pickBest(results);
   } catch (err) {
-    console.warn("extractNotebook failed:", err);
-    notebookState = null;
+    // No access to this origin yet (no activeTab, host permission not granted):
+    // ask at runtime — Chrome's native dialog warns the user — then retry once.
+    if (await ensurePageAccess(tab)) {
+      try {
+        notebookState = pickBest(await extractFrames());
+      } catch (err2) {
+        console.warn("extractNotebook failed after permission grant:", err2);
+        notebookState = null;
+      }
+    } else {
+      console.warn("extractNotebook failed:", err);
+      notebookState = null;
+    }
   }
   renderNotebookCells();
   if (!notebookState || !Array.isArray(notebookState.cells) || notebookState.cells.length === 0) {

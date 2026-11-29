@@ -28,6 +28,23 @@ ici, sans numéro ni date. La publication d'une version renomme cette section
 en `[X.Y.Z] - AAAA-MM-JJ` via un commit de release, qui porte aussi le tag
 git et le bump de `manifest.json`.)*
 
+### Fixed
+
+- Extraction de la page / du notebook de l'onglet actif : quand aucune origine
+  n'est accordée (pas d'`activeTab`, permission d'hôte non accordée — c'est le
+  cas sur Chrome 158 quand le panneau s'ouvre au clic sur l'icône de
+  l'extension), l'envoi demande désormais la permission à l'exécution via
+  `chrome.permissions.request`, qui affiche la boîte de dialogue native de
+  Chrome avertissant que l'extension va « lire et modifier vos données » sur
+  le site, puis réessaie l'injection une fois. Auparavant, le
+  `permissions.request` n'existait que dans le chemin de repli PDF : sur une
+  page HTML non accordée, l'onglet apparaissait comme « page inconnue ·
+  contenu indisponible » sans jamais proposer la boîte de dialogue.
+  - Si l'URL de l'onglet est visible, seule son origine est demandée
+    (`https://<site>/*`) ; si elle est masquée (aucun accès du tout), c'est le
+    motif `<all_urls>` des `optional_host_permissions` qui est demandé, une
+    seule fois pour tous les sites.
+
 ---
 
 ## [1.9.0] - 2026-11-28 — Mode Notebook (Kaggle, Colab, Jupyter)
