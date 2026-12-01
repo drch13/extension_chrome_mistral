@@ -438,6 +438,8 @@ body {
   background: var(--bubble-ai);
   color: var(--bubble-ai-fg);
   border-bottom-left-radius: 4px;
+  /* 28px + 12px de padding droit du .chat = 40px entre la bulle et la scrollbar */
+  max-width: calc(100% - 28px);
 }
 .msg.system {
   align-self: center;
