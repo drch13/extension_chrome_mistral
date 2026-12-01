@@ -214,9 +214,31 @@ function parseMdTable(rows, inlineCodes) {
   return out + "</tbody></table>";
 }
 
+// ---- LaTeX math rendering ----
+// Math is extracted from the raw text *before* inline Markdown runs (so `*`,
+// `_`, `|` inside formulas are never reformatted) and rendered with the
+// bundled KaTeX (vendor/katex). Falls back to escaped raw delimiters when
+// KaTeX is unavailable.
+function renderMath(tex, displayMode) {
+  if (typeof katex !== "undefined" && katex.renderToString) {
+    try {
+      return katex.renderToString(tex, {
+        displayMode: displayMode,
+        throwOnError: false,
+        strict: false,
+      });
+    } catch (e) {
+      // fall through to the raw-text fallback below
+    }
+  }
+  const delim = displayMode ? "$$" : "$";
+  return '<span class="math-raw">' + escapeHtml(delim + tex + delim) + "</span>";
+}
+
 function renderMarkdown(text) {
   const codeBlocks = [];
   const inlineCodes = [];
+  const mathExprs = []; // { tex, display }
 
   // Fenced code blocks: extract on raw text, store already-escaped HTML.
   let src = text.replace(/```([^\n`]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
@@ -229,6 +251,19 @@ function renderMarkdown(text) {
     );
     return "\u0000B" + idx + "\u0000";
   });
+
+  // LaTeX math: extract next, on raw text, so code blocks above stay code.
+  // Display delimiters first ($$...$$, \[...\]), then inline \(...\) and $...$.
+  // A "$" followed or preceded by whitespace is currency, not a delimiter.
+  const pushMath = (tex, display, tag) => {
+    const idx = mathExprs.length;
+    mathExprs.push({ tex: tex, display: display });
+    return "\u0000" + tag + idx + "\u0000";
+  };
+  src = src.replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => pushMath(tex, true, "M"));
+  src = src.replace(/\\\[([\s\S]+?)\\\]/g, (_, tex) => pushMath(tex, true, "M"));
+  src = src.replace(/\\\(([\s\S]+?)\\\)/g, (_, tex) => pushMath(tex, false, "m"));
+  src = src.replace(/\$(?!\s)([^$\n]*[^\s$])\$/g, (_, tex) => pushMath(tex, false, "m"));
 
   // Block detection runs on raw lines (so '>' blockquotes aren't hidden by
   // escaping); inline content is escaped inside mdInline.
@@ -244,7 +279,7 @@ function renderMarkdown(text) {
   while (i < lines.length) {
     const line = lines[i];
 
-    if (/^\u0000B\d+\u0000$/.test(line.trim())) {
+    if (/^\u0000[BM]\d+\u0000$/.test(line.trim())) {
       closeList(); closeQuote();
       html.push(line.trim());
       i++; continue;
@@ -318,7 +353,7 @@ function renderMarkdown(text) {
       !/^(#{1,6})\s/.test(lines[i]) && !/^[-*]\s/.test(lines[i]) &&
       !/^\d+\.\s/.test(lines[i]) && !/^>\s?/.test(lines[i]) &&
       !isTableStart(i) &&
-      !/^\u0000B\d+\u0000$/.test(lines[i].trim()) && !/^(-{3,}|\*{3,})\s*$/.test(lines[i])) {
+      !/^\u0000[BM]\d+\u0000$/.test(lines[i].trim()) && !/^(-{3,}|\*{3,})\s*$/.test(lines[i])) {
       para.push(lines[i]);
       i++;
     }
@@ -332,6 +367,10 @@ function renderMarkdown(text) {
 
   let out = html.join("\n");
   out = out.replace(/\u0000I(\d+)\u0000/g, (_, n) => inlineCodes[+n]);
+  out = out.replace(/\u0000M(\d+)\u0000/g, (_, n) =>
+    '<span class="math-display">' + renderMath(mathExprs[+n].tex, true) + "</span>");
+  out = out.replace(/\u0000m(\d+)\u0000/g, (_, n) =>
+    '<span class="math-inline">' + renderMath(mathExprs[+n].tex, false) + "</span>");
   out = out.replace(/\u0000B(\d+)\u0000/g, (_, n) => codeBlocks[+n]);
   return out;
 }

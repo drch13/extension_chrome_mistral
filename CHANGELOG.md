@@ -59,6 +59,29 @@ git et le bump de `manifest.json`.)*
     et `description` mise à jour pour mentionner Gemini 4 Hydrogen (Google AI Studio).
   - La transcription audio (Voxtral) reste sur la clé API Mistral.
 
+- Rendu **LaTeX** des formules mathématiques dans les réponses du chat :
+  KaTeX 0.16.11 est embarqué dans `vendor/katex/` (fichiers locaux, donc
+  conforme à la CSP Manifest V3 `script-src 'self'`, aucun appel CDN). Les
+  délimiteurs `$...$`, `$$...$$`, `\(...\)` et `\[...\]` sont extraits du
+  texte brut **avant** le rendu Markdown inline (les `*`, `_`, `|` d'une
+  formule ne sont jamais reformattés, et les blocs de code ``` restent du
+  code), puis rendus via `katex.renderToString` avec `throwOnError: false`
+  ; si KaTeX est indisponible, repli sur le texte brut échappé entre
+  délimiteurs (`.math-raw`). Un `$` suivi ou précédé d'un espace (prix en
+  devise) n'est pas traité comme un délimiteur.
+  - `sidepanel.js` : nouvelle fonction `renderMath()` et extraction des
+    formules dans `renderMarkdown()` (placeholders `\u0000M` display /
+    `\u0000m` inline, remplacés en fin de pipeline par
+    `katex.renderToString`) — couvre le streaming, l'historique rechargé et
+    les bulles existantes ;
+  - `sidepanel.html` : chargement de `vendor/katex/katex.min.css` (head) et
+    `vendor/katex/katex.min.js` (avant `sidepanel.js`) ;
+  - `sidepanel.css` : styles `.math-display` (bloc centré, défilement
+    horizontal), `.math-inline`, `.math-raw` ;
+  - `vendor/katex/` : `katex.min.js`, `katex.min.css`, `fonts/` (60 polices
+    woff2/woff/ttf référencées par le CSS) et `LICENSE`, issus du paquet npm
+    `katex@0.16.11` ( empreinte md5 vérifiée identique au tarball officiel).
+
 ### Changed
 
 - Boîte de dialogue « Clé API Mistral » (paramètres) : le long texte
