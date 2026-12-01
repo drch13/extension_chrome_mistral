@@ -31,8 +31,8 @@ git et le bump de `manifest.json`.)*
 ### Fixed
 
 - `sidepanel.css` : l'espace à droite des réponses du LLM (entre la bulle IA
-  et la scrollbar) est désormais fixé à 40px quelle que soit la largeur du
-  panneau (`max-width: calc(100% - 28px)` sur `.msg.ai`, soit 28px dans la
+  et la scrollbar) est désormais fixé à 24px quelle que soit la largeur du
+  panneau (`max-width: calc(100% - 12px)` sur `.msg.ai`, soit 12px dans la
   zone de contenu + 12px de padding droit du `.chat`). Auparavant, la bulle
   était limitée à `max-width: 88%`, ce qui laissait un espace perdu
   proportionnel à la largeur du panneau.
