@@ -28,6 +28,10 @@ ici, sans numéro ni date. La publication d'une version renomme cette section
 en `[X.Y.Z] - AAAA-MM-JJ` via un commit de release, qui porte aussi le tag
 git et le bump de `manifest.json`.)*
 
+---
+
+## [1.10.0] - 2026-12-01 — Gemini 4 Hydrogen, ID d'extension stable et rendu LaTeX (KaTeX)
+
 ### Added
 
 - `manifest.json` : champ `"key"` fixé (clé publique RSA 2048, base64 DER) →
